@@ -47,6 +47,12 @@ class WikiStore:
             return None
         return path.read_text(encoding="utf-8")
 
+    def list_categories(self) -> list[str]:
+        topics_dir = self._safe_path("topics")
+        if not topics_dir.exists():
+            return []
+        return [d.name for d in topics_dir.iterdir() if d.is_dir()]
+
     def list_pages(self, category: str) -> list[str]:
         cat_dir = self._safe_path("topics", category)
         if not cat_dir.exists():

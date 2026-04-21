@@ -1,8 +1,11 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
-from app.storage.raw_store import RawStore
-from app.config import Settings
+from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from pathlib import Path
 import uuid
+
+from app.config import Settings
+from app.dependencies import get_raw_store, get_log_store, get_settings
+from app.storage.raw_store import RawStore
+from app.storage.log_store import LogStore
 
 router = APIRouter(prefix="/upload", tags=["upload"])
 
@@ -16,10 +19,13 @@ ALLOWED_EXTENSIONS = {
 }
 
 @router.post("/")
-async def upload_folder(files: list[UploadFile] = File(...)):
+async def upload_folder(
+    files: list[UploadFile] = File(...),
+    raw_store: RawStore = Depends(get_raw_store),
+    log_store: LogStore = Depends(get_log_store),
+    settings: Settings = Depends(get_settings),
+):
     upload_id = str(uuid.uuid4())
-    settings = Settings()
-    raw_store = RawStore(base_path=settings.raw_store_path)
 
     # Check total folder size
     raw_base = Path(settings.raw_store_path) / upload_id
@@ -45,4 +51,5 @@ async def upload_folder(files: list[UploadFile] = File(...)):
         raw_store.store(upload_id, f.filename, content)
         saved.append(f.filename)
 
+    log_store.append("upload", upload_id, f"Files: {', '.join(saved)}")
     return {"upload_id": upload_id, "files": saved, "status": "uploaded"}

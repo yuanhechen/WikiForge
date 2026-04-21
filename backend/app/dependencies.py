@@ -1,0 +1,45 @@
+from functools import lru_cache
+
+from fastapi import Depends, Request
+
+from app.config import Settings
+from app.storage.raw_store import RawStore
+from app.storage.docling_store import DoclingStore
+from app.storage.wiki_store import WikiStore
+from app.storage.dag_store import DagStore
+from app.storage.vector_store import VectorStore
+from app.storage.log_store import LogStore
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def get_raw_store(settings: Settings = Depends(get_settings)) -> RawStore:
+    return RawStore(base_path=settings.raw_store_path)
+
+
+def get_docling_store(settings: Settings = Depends(get_settings)) -> DoclingStore:
+    return DoclingStore(base_path=settings.parsed_store_path)
+
+
+def get_wiki_store(settings: Settings = Depends(get_settings)) -> WikiStore:
+    return WikiStore(base_path=settings.wiki_store_path)
+
+
+@lru_cache
+def _get_vector_store(persist_dir: str) -> VectorStore:
+    return VectorStore(persist_dir=persist_dir)
+
+
+def get_vector_store(settings: Settings = Depends(get_settings)) -> VectorStore:
+    return _get_vector_store(persist_dir=settings.chroma_path)
+
+
+def get_log_store(settings: Settings = Depends(get_settings)) -> LogStore:
+    return LogStore(path=settings.log_path)
+
+
+async def get_dag_store(request: Request) -> DagStore:
+    return request.app.state.dag_store

@@ -1,29 +1,18 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from app.storage.wiki_store import WikiStore
+from app.storage.dag_store import DagStore
 from app.compiler.link_engine import LinkEngine
-from app.config import Settings
-from pathlib import Path
+from app.dependencies import get_wiki_store, get_dag_store
 
 router = APIRouter(prefix="/graph", tags=["graph"])
 
 @router.get("/")
-async def get_graph():
-    settings = Settings()
-    wiki_store = WikiStore(base_path=settings.wiki_store_path)
+async def get_graph(wiki_store: WikiStore = Depends(get_wiki_store)):
     link_engine = LinkEngine()
     nodes = []
     edges = []
-    topics_dir = Path(settings.wiki_store_path) / "topics"
-    if not topics_dir.exists():
-        return {"nodes": [], "edges": []}
-    for cat_dir in topics_dir.iterdir():
-        if not cat_dir.is_dir():
-            continue
-        category = cat_dir.name
-        for page_dir in cat_dir.iterdir():
-            if not page_dir.is_dir():
-                continue
-            page_id = page_dir.name
+    for category in wiki_store.list_categories():
+        for page_id in wiki_store.list_pages(category):
             nodes.append({"id": page_id, "category": category})
             content = wiki_store.read_page(category, page_id, 2) or ""
             for link in link_engine.extract_wikilinks(content):
