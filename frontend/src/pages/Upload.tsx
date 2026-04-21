@@ -1,34 +1,68 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { apiClient } from '../api/client';
 
 export default function Upload() {
   const [files, setFiles] = useState<FileList | null>(null);
   const [status, setStatus] = useState<string>('');
   const [uploadId, setUploadId] = useState<string>('');
+  const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState<string>('');
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
   const handleUpload = async () => {
     if (!files || files.length === 0) return;
+    setUploading(true);
     setStatus('Uploading...');
-    const formData = new FormData();
-    for (let i = 0; i < files.length; i++) {
-      formData.append('files', files[i]);
-    }
+    setProgress(`0/${files.length} files`);
+
     try {
-      const result = await apiClient.upload(formData);
+      const fileArray = Array.from(files);
+      setProgress(`Uploading ${fileArray.length} files...`);
+      const result = await apiClient.upload(fileArray);
       setUploadId(result.upload_id);
       setStatus(`Uploaded ${result.files.length} files. ID: ${result.upload_id}`);
-    } catch (err) {
-      setStatus(`Upload failed: ${err}`);
+      setProgress(`${result.files.length}/${fileArray.length} files processed`);
+    } catch (err: any) {
+      setStatus(`Upload failed: ${err.message || err}`);
+    } finally {
+      setUploading(false);
     }
   };
 
   return (
     <div style={{ padding: '2rem' }}>
       <h1>WikiForge - Upload</h1>
-      <input type="file" multiple onChange={(e) => setFiles(e.target.files)} />
-      <button onClick={handleUpload} disabled={!files} style={{ marginLeft: '1rem' }}>Upload Folder</button>
+      <div style={{ marginTop: '1rem', display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div>
+          <label style={{ display: 'block', marginBottom: '0.25rem', fontSize: '0.85rem' }}>Files</label>
+          <input type="file" multiple onChange={(e) => setFiles(e.target.files)} disabled={uploading} />
+        </div>
+        <div>
+          <label style={{ display: 'block', marginBottom: '0.25rem', fontSize: '0.85rem' }}>Folder</label>
+          <input
+            ref={folderInputRef}
+            type="file"
+            onChange={(e) => setFiles(e.target.files)}
+            disabled={uploading}
+            style={{ display: 'none' }}
+            // @ts-expect-error webkitdirectory is a non-standard attribute for folder upload
+            webkitdirectory=""
+          />
+          <button onClick={() => folderInputRef.current?.click()} disabled={uploading}>
+            Select Folder
+          </button>
+        </div>
+        <button onClick={handleUpload} disabled={!files || uploading} style={{ alignSelf: 'flex-end' }}>
+          {uploading ? 'Uploading...' : 'Upload'}
+        </button>
+      </div>
+      {progress && <p style={{ fontSize: '0.85rem', color: '#666' }}>{progress}</p>}
       {status && <p>{status}</p>}
-      {uploadId && <p>Processing started. <a href="/wiki">View Wiki</a></p>}
+      {uploadId && (
+        <p>
+          Processing started. <a href="/wiki">View Wiki</a>
+        </p>
+      )}
     </div>
   );
 }

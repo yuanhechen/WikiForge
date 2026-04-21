@@ -1,70 +1,92 @@
-import { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useSSE } from '../hooks/useSSE';
+import ChatMessage from '../components/ChatMessage';
 
-export default function Chat() {
-  const [messages, setMessages] = useState<{ role: string; content: string }[]>([]);
+interface Message {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+const Chat: React.FC = () => {
+  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [streaming, setStreaming] = useState(false);
+  const { data, loading, error, start, setData } = useSSE();
+  const navigate = useNavigate();
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const handleSend = async () => {
-    if (!input.trim()) return;
-    const userMsg = input;
-    setInput('');
-    setMessages((prev) => [...prev, { role: 'user', content: userMsg }]);
-    setStreaming(true);
+  // Auto-scroll to bottom when messages change
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
-    try {
-      const res = await fetch('http://localhost:8000/chat/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: userMsg }),
-      });
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-      let assistantMsg = '';
-      while (reader) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n').filter((l) => l.startsWith('data: '));
-        for (const line of lines) {
-          const data = line.slice(6);
-          if (data === '[DONE]') break;
-          assistantMsg += data + '\n';
-          setMessages((prev) => {
-            const updated = [...prev];
-            if (updated.length > 0 && updated[updated.length - 1].role === 'assistant') {
-              updated[updated.length - 1] = { role: 'assistant', content: assistantMsg };
-            } else {
-              updated.push({ role: 'assistant', content: assistantMsg });
-            }
-            return updated;
-          });
+  // When SSE streaming completes, update the last assistant message
+  useEffect(() => {
+    if (data && !loading) {
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (last?.role === 'assistant') {
+          return [...prev.slice(0, -1), { role: 'assistant', content: data }];
         }
-      }
-    } catch (err) {
-      setMessages((prev) => [...prev, { role: 'assistant', content: `Error: ${err}` }]);
-    } finally {
-      setStreaming(false);
+        return [...prev, { role: 'assistant', content: data }];
+      });
     }
+  }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // During streaming, update assistant message incrementally
+  useEffect(() => {
+    if (data && loading) {
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (last?.role === 'assistant') {
+          return [...prev.slice(0, -1), { role: 'assistant', content: data }];
+        }
+        return [...prev, { role: 'assistant', content: data }];
+      });
+    }
+  }, [data, loading]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!input.trim() || loading) return;
+
+    const userMsg = input.trim();
+    setMessages((prev) => [...prev, { role: 'user', content: userMsg }]);
+    setInput('');
+    setData('');
+
+    await start('/chat/', { query: userMsg });
+  };
+
+  const handleWikiLinkClick = (pageName: string) => {
+    navigate(`/wiki?page=${encodeURIComponent(pageName)}`);
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 50px)', maxWidth: '800px', margin: '0 auto' }}>
-      <div style={{ flex: 1, overflowY: 'auto', padding: '1rem' }}>
-        {messages.map((m, i) => (
-          <div key={i} style={{ marginBottom: '0.5rem', textAlign: m.role === 'user' ? 'right' : 'left' }}>
-            <span style={{ background: m.role === 'user' ? '#e0f0ff' : '#f0f0f0', padding: '0.5rem', borderRadius: '8px', display: 'inline-block' }}>
-              {m.content}
-            </span>
-          </div>
+    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 60px)', padding: '1rem' }}>
+      <h2>Chat</h2>
+      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {messages.map((msg, i) => (
+          <ChatMessage key={i} role={msg.role} content={msg.content} onWikiLinkClick={handleWikiLinkClick} />
         ))}
-        {streaming && <div style={{ color: '#999' }}>...</div>}
+        {loading && <div style={{ padding: '8px', color: '#666' }}>Thinking...</div>}
+        {error && <div style={{ padding: '8px', color: 'red' }}>Error: {error}</div>}
+        <div ref={messagesEndRef} />
       </div>
-      <div style={{ padding: '1rem', borderTop: '1px solid #ddd', display: 'flex', gap: '0.5rem' }}>
-        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-          style={{ flex: 1, padding: '0.5rem' }} placeholder="Ask about your documents..." disabled={streaming} />
-        <button onClick={handleSend} disabled={streaming}>Send</button>
-      </div>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="Ask about your wiki..."
+          style={{ flex: 1, padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }}
+          disabled={loading}
+        />
+        <button type="submit" disabled={loading || !input.trim()} style={{ padding: '8px 16px' }}>
+          Send
+        </button>
+      </form>
     </div>
   );
-}
+};
+
+export default Chat;
