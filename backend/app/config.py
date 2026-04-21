@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
     anthropic_base_url: str = "https://api.anthropic.com"
+    openai_model: str = "gpt-4o"
+    anthropic_model: str = "claude-sonnet-4-6"
     cors_origins: str = "http://localhost:3000"
 
     model_config = {"env_prefix": "", "env_file": ".env"}

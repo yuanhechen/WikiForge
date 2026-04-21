@@ -43,3 +43,25 @@ def get_log_store(settings: Settings = Depends(get_settings)) -> LogStore:
 
 async def get_dag_store(request: Request) -> DagStore:
     return request.app.state.dag_store
+
+
+def create_llm_provider(settings: Settings | None = None) -> "LLMProvider | None":
+    """Create LLM provider from settings. Shared by chat and lint endpoints."""
+    if settings is None:
+        settings = get_settings()
+
+    if settings.llm_provider == "openai" and settings.openai_api_key:
+        from app.agent.llm_provider import OpenAIProvider
+        return OpenAIProvider(
+            api_key=settings.openai_api_key,
+            base_url=settings.openai_base_url,
+            model=settings.openai_model,
+        )
+    elif settings.llm_provider == "anthropic" and settings.anthropic_api_key:
+        from app.agent.llm_provider import AnthropicProvider
+        return AnthropicProvider(
+            api_key=settings.anthropic_api_key,
+            base_url=settings.anthropic_base_url,
+            model=settings.anthropic_model,
+        )
+    return None
