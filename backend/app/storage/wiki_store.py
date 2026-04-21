@@ -11,8 +11,14 @@ class WikiStore:
     def __init__(self, base_path: str):
         self.base_path = Path(base_path)
 
+    def _safe_path(self, *parts: str) -> Path:
+        resolved = (self.base_path / Path(*parts)).resolve()
+        if not str(resolved).startswith(str(self.base_path.resolve())):
+            raise ValueError(f"Path traversal detected: {parts}")
+        return resolved
+
     def _page_dir(self, category: str, page_id: str) -> Path:
-        return self.base_path / "topics" / category / page_id
+        return self._safe_path("topics", category, page_id)
 
     def write_page(self, page: WikiPage) -> str:
         page_dir = self._page_dir(page.meta.category, page.meta.page_id)
@@ -42,7 +48,7 @@ class WikiStore:
         return path.read_text(encoding="utf-8")
 
     def list_pages(self, category: str) -> list[str]:
-        cat_dir = self.base_path / "topics" / category
+        cat_dir = self._safe_path("topics", category)
         if not cat_dir.exists():
             return []
         return [p.name for p in cat_dir.iterdir() if p.is_dir()]

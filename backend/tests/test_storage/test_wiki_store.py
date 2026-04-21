@@ -57,3 +57,15 @@ def test_list_pages(wiki_store):
         ))
     pages = wiki_store.list_pages("prog")
     assert len(pages) == 2
+
+def test_path_traversal_category(wiki_store):
+    with pytest.raises(ValueError, match="Path traversal detected"):
+        wiki_store.list_pages("../../etc")
+
+def test_path_traversal_page_id(wiki_store):
+    page = WikiPage(
+        meta=WikiPageMeta(page_id="../../../../../etc", category="prog", title="bad", context_level=ContextLevel.DETAIL),
+        content="malicious",
+    )
+    with pytest.raises(ValueError, match="Path traversal detected"):
+        wiki_store.write_page(page)

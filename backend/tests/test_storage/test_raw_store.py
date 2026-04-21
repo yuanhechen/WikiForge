@@ -28,3 +28,15 @@ def test_list_files(raw_store):
     files = raw_store.list_files("up-001")
     assert len(files) == 2
     assert any("a.pdf" in f for f in files)
+
+def test_path_traversal_store(raw_store):
+    with pytest.raises(ValueError, match="Path traversal detected"):
+        raw_store.store("up-001", "../../etc/passwd", b"malicious")
+
+def test_path_traversal_get_path(raw_store):
+    with pytest.raises(ValueError, match="Path traversal detected"):
+        raw_store.get_path("up-001", "../../etc/passwd")
+
+def test_path_traversal_upload_id(raw_store):
+    with pytest.raises(ValueError, match="Path traversal detected"):
+        raw_store.store("../../escape", "file.txt", b"bad")

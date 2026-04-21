@@ -19,3 +19,23 @@ def test_exists(docling_store):
     docling_store.store("doc-001", {})
     assert docling_store.exists("doc-001") is True
     assert docling_store.exists("doc-999") is False
+
+def test_doc_id_traversal_dotdot(docling_store):
+    with pytest.raises(ValueError, match="Invalid doc_id"):
+        docling_store.store("../etc/passwd", {})
+
+def test_doc_id_traversal_slash(docling_store):
+    with pytest.raises(ValueError, match="Invalid doc_id"):
+        docling_store.store("foo/bar", {})
+
+def test_doc_id_traversal_backslash(docling_store):
+    with pytest.raises(ValueError, match="Invalid doc_id"):
+        docling_store.store("foo\\bar", {})
+
+def test_doc_id_traversal_load(docling_store):
+    with pytest.raises(ValueError, match="Invalid doc_id"):
+        docling_store.load("../etc/passwd")
+
+def test_doc_id_traversal_exists(docling_store):
+    with pytest.raises(ValueError, match="Invalid doc_id"):
+        docling_store.exists("../etc/passwd")
