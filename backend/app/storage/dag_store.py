@@ -109,3 +109,11 @@ class DagStore:
              node.summary_id),
         )
         await self._db.commit()
+
+    async def get_all_edges(self) -> list[dict]:
+        """Get all edges in the DAG."""
+        if not self._db:
+            return []
+        cursor = await self._db.execute("SELECT parent_id, child_id FROM summary_edges")
+        rows = await cursor.fetchall()
+        return [{"parent_id": row[0], "child_id": row[1]} for row in rows]

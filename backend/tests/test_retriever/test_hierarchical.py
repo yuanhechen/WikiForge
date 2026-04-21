@@ -28,8 +28,8 @@ class MockVectorStoreNoMetadata:
     """Mock vector store without metadata (legacy format)."""
     def search(self, query, top_k=10, filter_meta=None):
         return [
-            {"id": "python-async", "level": "L0", "distance": 0.3, "text": "Python async patterns"},
-            {"id": "rust-memory", "level": "L0", "distance": 0.5, "text": "Rust memory safety"},
+            {"id": "python-async", "level": "l0", "distance": 0.3, "text": "Python async patterns"},
+            {"id": "rust-memory", "level": "l0", "distance": 0.5, "text": "Rust memory safety"},
         ]
 
 

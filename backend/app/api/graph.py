@@ -30,10 +30,9 @@ async def get_graph(
     if dag_store:
         try:
             # Get all summary nodes and their parent-child edges
-            cursor = await dag_store._db.execute("SELECT parent_id, child_id FROM summary_edges")
-            rows = await cursor.fetchall()
-            for parent_id, child_id in rows:
-                dag_edges.append({"source": child_id, "target": parent_id, "type": "dag_parent"})
+            edges = await dag_store.get_all_edges()
+            for edge in edges:
+                dag_edges.append({"source": edge["child_id"], "target": edge["parent_id"], "type": "dag_parent"})
         except Exception:
             pass
 

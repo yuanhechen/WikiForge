@@ -124,7 +124,7 @@ async def test_full_ingest_and_query_flow(tmp_path):
     l0 = await builder.generate_l0("prog", "python-async", l1.content)
 
     # Step 3: Index in vector store
-    vector.index("python-async", "L0", l0.content, {"category": "prog"})
+    vector.index("python-async", "l0", l0.content, {"category": "prog"})
 
     # Step 4: Query vector store
     results = vector.search("python async programming", top_k=3)

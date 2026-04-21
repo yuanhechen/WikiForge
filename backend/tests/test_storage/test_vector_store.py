@@ -45,8 +45,8 @@ def vector_store(tmp_path):
 
 
 def test_index_and_search(vector_store):
-    vector_store.index("page-001", "L0", "Python is a high-level programming language", {"category": "prog"})
-    vector_store.index("page-002", "L0", "Rust is a systems programming language", {"category": "prog"})
+    vector_store.index("page-001", "l0", "Python is a high-level programming language", {"category": "prog"})
+    vector_store.index("page-002", "l0", "Rust is a systems programming language", {"category": "prog"})
     results = vector_store.search("Python programming", top_k=2)
     assert len(results) >= 1
     assert results[0]["id"] == "page-001"

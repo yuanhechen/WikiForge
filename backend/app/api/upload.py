@@ -21,7 +21,7 @@ ALLOWED_EXTENSIONS = {
 }
 
 
-async def _run_compile_pipeline(upload_id: str, settings: Settings, dag_store) -> None:
+async def _run_compile_pipeline(upload_id: str, settings: Settings, dag_store, compile_jobs: dict) -> None:
     """Background task: run the full compile pipeline after upload."""
     try:
         from app.storage.wiki_store import WikiStore
@@ -55,8 +55,18 @@ async def _run_compile_pipeline(upload_id: str, settings: Settings, dag_store) -
             link_engine=link_engine,
         )
 
-        await pipeline.compile(upload_id)
+        result = await pipeline.compile(upload_id)
+        compile_jobs[upload_id] = {
+            "status": "completed",
+            "result": {
+                "total_files": result.total_files,
+                "processed": result.processed,
+                "failed": result.failed,
+                "pages_created": result.pages_created,
+            },
+        }
     except Exception as e:
+        compile_jobs[upload_id] = {"status": "failed", "error": str(e)}
         # Log error but don't crash the background task
         log_store = LogStore(path=settings.log_path)
         log_store.append("compile_error", upload_id, f"Compile failed: {str(e)}")
@@ -100,7 +110,17 @@ async def upload_folder(
 
     # Trigger compile pipeline in background
     dag_store = getattr(request.app.state, "dag_store", None)
+    compile_jobs = getattr(request.app.state, "compile_jobs", {})
     if dag_store is not None:
-        asyncio.create_task(_run_compile_pipeline(upload_id, settings, dag_store))
+        compile_jobs[upload_id] = {"status": "pending"}
+        asyncio.create_task(_run_compile_pipeline(upload_id, settings, dag_store, compile_jobs))
 
     return {"upload_id": upload_id, "files": saved, "status": "uploaded"}
+
+
+@router.get("/status/{upload_id}")
+async def upload_status(upload_id: str, request: Request):
+    job = getattr(request.app.state, "compile_jobs", {}).get(upload_id)
+    if not job:
+        return {"status": "unknown"}
+    return job

@@ -84,7 +84,16 @@ async def chat(
             enriched_query = f"{query}\n\nRetrieved context:\n{context}" if context else query
             response = await agent_loop.run(enriched_query)
 
-            # 6. Stream the response
+            # 6. File answer if valuable
+            if response and wiki_store:
+                try:
+                    from app.compiler.answer_filing import AnswerFiler
+                    filer = AnswerFiler(llm=llm, wiki_store=wiki_store, log_store=log_store)
+                    await filer.file_answer(category="chat-answers", question=query, answer=response)
+                except Exception:
+                    pass  # Don't let filing errors break the chat flow
+
+            # 7. Stream the response
             yield f"data: {json.dumps({'text': response})}\n\n"
             yield "data: [DONE]\n\n"
 

@@ -23,6 +23,15 @@ def _parse_frontmatter(content: str) -> dict:
     return meta
 
 
+def _strip_frontmatter(content: str) -> str:
+    """Remove YAML frontmatter from content, return body only."""
+    if content.startswith("---"):
+        parts = content.split("---", 2)
+        if len(parts) >= 3:
+            return parts[2].strip()
+    return content
+
+
 @router.get("/")
 async def list_categories(wiki_store: WikiStore = Depends(get_wiki_store)):
     return {"categories": wiki_store.list_categories()}
@@ -48,10 +57,11 @@ async def get_page(
         raise HTTPException(status_code=404, detail=f"Page not found: {category}/{page_id}")
 
     meta = _parse_frontmatter(content)
+    body = _strip_frontmatter(content)
     return {
         "category": category,
         "page_id": page_id,
         "level": level,
-        "content": content,
+        "content": body,
         "meta": meta,
     }

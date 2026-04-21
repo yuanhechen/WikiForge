@@ -21,7 +21,7 @@ class RawStore:
         return str(self._safe_path(upload_id, original_path))
 
     def list_files(self, upload_id: str) -> list[str]:
-        upload_dir = self.base_path / upload_id
+        upload_dir = self._safe_path(upload_id)
         if not upload_dir.exists():
             return []
         return [str(p.relative_to(upload_dir)) for p in upload_dir.rglob("*") if p.is_file()]
