@@ -1,6 +1,7 @@
 import re
 from typing import Any
-from app.agent.tools.base import Tool, ToolResult
+from app.agent.tools.base import Tool
+from app.agent.llm_provider import ToolResult
 
 
 class WikiReadTool(Tool):
@@ -26,7 +27,7 @@ class WikiReadTool(Tool):
             "required": ["category", "page_id"],
         }
 
-    def call(self, arguments: dict[str, Any]) -> ToolResult:
+    async def call(self, arguments: dict[str, Any]) -> ToolResult:
         from app.models.wiki import ContextLevel
 
         content = self._store.read_page(
@@ -34,10 +35,11 @@ class WikiReadTool(Tool):
         )
         if content is None:
             return ToolResult(
+                tool_call_id="",
                 content=f"Page not found: {arguments['category']}/{arguments['page_id']}",
                 is_error=True,
             )
-        return ToolResult(content=content)
+        return ToolResult(tool_call_id="", content=content)
 
 
 class WikiGrepTool(Tool):
@@ -62,10 +64,10 @@ class WikiGrepTool(Tool):
             "required": ["pattern"],
         }
 
-    def call(self, arguments: dict[str, Any]) -> ToolResult:
+    async def call(self, arguments: dict[str, Any]) -> ToolResult:
         pattern = arguments["pattern"]
         matches = []
-        for category in self._store._get_categories():
+        for category in self._store.list_categories():
             for page_id in self._store.list_pages(category):
                 from app.models.wiki import ContextLevel
 
@@ -73,8 +75,8 @@ class WikiGrepTool(Tool):
                 if content and re.search(pattern, content, re.IGNORECASE):
                     matches.append(f"--- {category}/{page_id} ---\n{content[:500]}\n")
         if not matches:
-            return ToolResult(content="No matches found.")
-        return ToolResult(content="\n".join(matches))
+            return ToolResult(tool_call_id="", content="No matches found.")
+        return ToolResult(tool_call_id="", content="\n".join(matches))
 
 
 class WikiDescribeTool(Tool):
@@ -100,12 +102,12 @@ class WikiDescribeTool(Tool):
             "required": ["category", "page_id"],
         }
 
-    def call(self, arguments: dict[str, Any]) -> ToolResult:
+    async def call(self, arguments: dict[str, Any]) -> ToolResult:
         from app.models.wiki import ContextLevel
 
         content = self._store.read_page(
             arguments["category"], arguments["page_id"], ContextLevel.ABSTRACT
         )
         if content is None:
-            return ToolResult(content="Page not found.", is_error=True)
-        return ToolResult(content=content)
+            return ToolResult(tool_call_id="", content="Page not found.", is_error=True)
+        return ToolResult(tool_call_id="", content=content)

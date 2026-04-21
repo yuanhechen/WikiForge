@@ -1,12 +1,7 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 from typing import Any
 
-
-@dataclass
-class ToolResult:
-    content: str
-    is_error: bool = False
+from app.agent.llm_provider import ToolResult, ToolDef
 
 
 class Tool(ABC):
@@ -23,7 +18,7 @@ class Tool(ABC):
         return {"type": "object", "properties": {}}
 
     @abstractmethod
-    def call(self, arguments: dict[str, Any]) -> ToolResult: ...
+    async def call(self, arguments: dict[str, Any]) -> ToolResult: ...
 
     def is_readonly(self) -> bool:
         return True
@@ -36,3 +31,7 @@ class Tool(ABC):
 
     def check_permissions(self, arguments: dict[str, Any]) -> bool:
         return True
+
+    @staticmethod
+    def collect_defs(tools: list["Tool"]) -> list[ToolDef]:
+        return [ToolDef(name=t.name, description=t.description, input_schema=t.input_schema) for t in tools]
