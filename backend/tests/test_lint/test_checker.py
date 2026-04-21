@@ -1,5 +1,5 @@
 import pytest
-from app.lint.checker import LintChecker
+from app.lint.checker import LintChecker, LintReport
 from app.models.wiki import ContextLevel
 
 
@@ -18,6 +18,10 @@ class MockWikiStore:
 
     def read_page(self, category, page_id, level):
         return self.pages.get(f"{category}/{page_id}")
+
+    def write_page(self, page):
+        key = f"{page.meta.category}/{page.meta.page_id}"
+        self.pages[key] = page.content
 
 
 class MockDagStore:
