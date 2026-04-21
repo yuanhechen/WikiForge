@@ -1,0 +1,54 @@
+from pathlib import Path
+from app.models.wiki import WikiPage, ContextLevel
+
+_CONTEXT_LEVEL_FILE = {
+    ContextLevel.ABSTRACT: ".abstract.md",
+    ContextLevel.OVERVIEW: ".overview.md",
+    ContextLevel.DETAIL: "content.md",
+}
+
+class WikiStore:
+    def __init__(self, base_path: str):
+        self.base_path = Path(base_path)
+
+    def _page_dir(self, category: str, page_id: str) -> Path:
+        return self.base_path / "topics" / category / page_id
+
+    def write_page(self, page: WikiPage) -> str:
+        page_dir = self._page_dir(page.meta.category, page.meta.page_id)
+        page_dir.mkdir(parents=True, exist_ok=True)
+        filename = _CONTEXT_LEVEL_FILE[page.meta.context_level]
+        dest = page_dir / filename
+
+        frontmatter = (
+            f"---\n"
+            f"page_id: {page.meta.page_id}\n"
+            f"category: {page.meta.category}\n"
+            f"title: {page.meta.title}\n"
+            f"level: {page.meta.context_level.value}\n"
+            f"tags: {page.meta.tags}\n"
+            f"created: {page.meta.created}\n"
+            f"source: {page.meta.source_file or ''}\n"
+            f"---\n"
+        )
+        dest.write_text(frontmatter + page.content, encoding="utf-8")
+        return str(dest)
+
+    def read_page(self, category: str, page_id: str, level: ContextLevel) -> str | None:
+        filename = _CONTEXT_LEVEL_FILE[level]
+        path = self._page_dir(category, page_id) / filename
+        if not path.exists():
+            return None
+        return path.read_text(encoding="utf-8")
+
+    def list_pages(self, category: str) -> list[str]:
+        cat_dir = self.base_path / "topics" / category
+        if not cat_dir.exists():
+            return []
+        return [p.name for p in cat_dir.iterdir() if p.is_dir()]
+
+    def get_index_path(self) -> str:
+        return str(self.base_path / "index.md")
+
+    def get_contradictions_path(self) -> str:
+        return str(self.base_path / "contradictions.md")
