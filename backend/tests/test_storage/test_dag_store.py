@@ -47,3 +47,62 @@ async def test_mark_stale_and_propagate(dag_store):
     await dag_store.propagate_staleness("s-leaf")
     parent = await dag_store.get_node("s-parent")
     assert parent.stale is True
+
+
+@pytest.mark.asyncio
+async def test_get_parent_ids(dag_store):
+    await dag_store.create_node(SummaryNode(summary_id="child-1", kind="leaf", depth=0, content="C", token_count=50))
+    await dag_store.create_node(SummaryNode(summary_id="parent-1", kind="condensed", depth=1, content="P1", token_count=100))
+    await dag_store.create_node(SummaryNode(summary_id="parent-2", kind="condensed", depth=1, content="P2", token_count=100))
+    await dag_store.create_edge(SummaryEdge(parent_id="parent-1", child_id="child-1"))
+    await dag_store.create_edge(SummaryEdge(parent_id="parent-2", child_id="child-1"))
+    parents = await dag_store.get_parent_ids("child-1")
+    assert set(parents) == {"parent-1", "parent-2"}
+
+
+@pytest.mark.asyncio
+async def test_get_parent_ids_no_parents(dag_store):
+    await dag_store.create_node(SummaryNode(summary_id="orphan", kind="leaf", depth=0, content="O", token_count=50))
+    parents = await dag_store.get_parent_ids("orphan")
+    assert parents == []
+
+
+@pytest.mark.asyncio
+async def test_get_stale_nodes(dag_store):
+    await dag_store.create_node(SummaryNode(summary_id="fresh-1", kind="leaf", depth=0, content="F", token_count=50))
+    await dag_store.create_node(SummaryNode(summary_id="stale-1", kind="leaf", depth=0, content="S", token_count=50))
+    await dag_store.mark_stale("stale-1")
+    stale = await dag_store.get_stale_nodes()
+    assert len(stale) == 1
+    assert stale[0].summary_id == "stale-1"
+
+
+@pytest.mark.asyncio
+async def test_get_stale_nodes_none_stale(dag_store):
+    await dag_store.create_node(SummaryNode(summary_id="node-1", kind="leaf", depth=0, content="N", token_count=50))
+    stale = await dag_store.get_stale_nodes()
+    assert len(stale) == 0
+
+
+@pytest.mark.asyncio
+async def test_update_node(dag_store):
+    await dag_store.create_node(SummaryNode(
+        summary_id="up-1", kind="leaf", depth=0, content="Original",
+        token_count=50, compaction_level=CompactionLevel.NORMAL,
+    ))
+    # Verify initial state
+    node = await dag_store.get_node("up-1")
+    assert node.content == "Original"
+    assert node.stale is False
+
+    # Update the node
+    node.content = "Updated content"
+    node.token_count = 60
+    node.stale = True
+    await dag_store.update_node(node)
+
+    # Verify updated state
+    updated = await dag_store.get_node("up-1")
+    assert updated.content == "Updated content"
+    assert updated.token_count == 60
+    assert updated.stale is True

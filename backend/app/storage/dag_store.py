@@ -81,3 +81,31 @@ class DagStore:
         parents = await cursor.fetchall()
         for (parent_id,) in parents:
             await self.mark_stale(parent_id)
+
+    async def get_parent_ids(self, summary_id: str) -> list[str]:
+        """Get parent IDs for a given summary node by querying edges."""
+        cursor = await self._db.execute(
+            "SELECT parent_id FROM summary_edges WHERE child_id = ?", (summary_id,),
+        )
+        rows = await cursor.fetchall()
+        return [row[0] for row in rows]
+
+    async def get_stale_nodes(self) -> list[SummaryNode]:
+        """Get all stale summary nodes."""
+        cursor = await self._db.execute("SELECT * FROM summaries WHERE stale = 1")
+        rows = await cursor.fetchall()
+        return [SummaryNode(
+            summary_id=r[0], kind=r[1], depth=r[2], content=r[3],
+            token_count=r[4], source_ids=json.loads(r[5]),
+            compaction_level=CompactionLevel(r[6]), stale=bool(r[7]),
+        ) for r in rows]
+
+    async def update_node(self, node: SummaryNode) -> None:
+        """Update an existing summary node."""
+        await self._db.execute(
+            "UPDATE summaries SET kind = ?, depth = ?, content = ?, token_count = ?, source_ids = ?, compaction_level = ?, stale = ? WHERE summary_id = ?",
+            (node.kind, node.depth, node.content, node.token_count,
+             json.dumps(node.source_ids), node.compaction_level.value, int(node.stale),
+             node.summary_id),
+        )
+        await self._db.commit()
