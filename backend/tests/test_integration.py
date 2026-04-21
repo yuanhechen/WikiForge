@@ -1,7 +1,7 @@
 import pytest
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncGenerator
 
 from chromadb.api.types import EmbeddingFunction
 
@@ -11,11 +11,19 @@ from app.storage.wiki_store import WikiStore
 from app.storage.dag_store import DagStore
 from app.storage.vector_store import VectorStore
 from app.storage.log_store import LogStore
-from app.compiler.ingest import FormatRouter
+from app.compiler.ingest import FormatRouter, IngestPipeline
 from app.compiler.layer_builder import LayerBuilder
 from app.compiler.link_engine import LinkEngine
+from app.compiler.answer_filing import AnswerFiler
 from app.lint.checker import LintChecker
-from app.models.wiki import ContextLevel
+from app.agent.loop import AgentLoop
+from app.agent.executor import ToolExecutor
+from app.agent.context import AgentContextAssembler
+from app.agent.llm_provider import (
+    LLMProvider, LLMMessage, ToolCall, ToolResult, ToolDef, AgentResponse,
+)
+from app.agent.tools.wiki_query import WikiReadTool
+from app.models.wiki import WikiPage, WikiPageMeta, ContextLevel
 
 
 _DIM = 384
@@ -46,11 +54,46 @@ class DummyEmbeddingFunction(EmbeddingFunction[Any]):
         return [self._vec_for_text(t) for t in texts]
 
 
-class FakeLLM:
-    async def generate(self, prompt, max_tokens=2000):
-        if "abstract" in prompt.lower() or "L0" in prompt:
-            return "A topic about programming. Tags: python, async"
-        return "## Overview\n- Key point 1\n- Related: [[asyncio]]"
+class FakeLLM(LLMProvider):
+    """Fake LLM that returns canned responses based on prompt content."""
+
+    async def stream(self, messages, tools=None, **kwargs):
+        prompt_text = " ".join(m.content or "" for m in messages)
+        if "filed" in prompt_text.lower() or "valuable" in prompt_text.lower():
+            yield "yes"
+        elif "abstract" in prompt_text.lower() or "L0" in prompt_text:
+            yield "A topic about programming. Tags: python, async"
+        else:
+            yield "## Overview\n- Key point 1\n- Related: [[asyncio]]"
+
+    async def complete(self, messages, tools=None, **kwargs) -> AgentResponse:
+        prompt_text = " ".join(m.content or "" for m in messages)
+        if "filed" in prompt_text.lower() or "valuable" in prompt_text.lower():
+            content = "yes"
+        elif "abstract" in prompt_text.lower() or "L0" in prompt_text:
+            content = "A topic about programming. Tags: python, async"
+        elif "overview" in prompt_text.lower() or "L1" in prompt_text:
+            content = "## Overview\n- Key point 1\n- Related: [[asyncio]]"
+        else:
+            content = "## Summary\n- Key point 1\n- Related: [[asyncio]]"
+        return AgentResponse(content=content, tool_calls=[], finish_reason="stop")
+
+
+class MockLLM(LLMProvider):
+    """Mock LLM that returns a sequence of predetermined AgentResponses."""
+
+    def __init__(self, responses: list[AgentResponse]):
+        self.responses = responses
+        self.call_count = 0
+
+    async def stream(self, messages, tools=None, **kwargs) -> AsyncGenerator[str, None]:
+        resp = self.responses[min(self.call_count, len(self.responses) - 1)]
+        yield resp.content
+
+    async def complete(self, messages, tools=None, **kwargs) -> AgentResponse:
+        resp = self.responses[min(self.call_count, len(self.responses) - 1)]
+        self.call_count += 1
+        return resp
 
 
 def test_format_router():
@@ -126,3 +169,166 @@ def test_link_engine_cooccurrence():
     }
     pairs = engine.find_cooccurrences(pages)
     assert any("asyncio" in str(p) for p in pairs)
+
+
+# ---- New integration tests ----
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_integration(tmp_path):
+    """Test that AgentLoop properly iterates with tool calls against real stores."""
+    wiki_store = WikiStore(str(tmp_path / "wiki"))
+
+    # Pre-populate a wiki page so WikiReadTool can read it
+    page = WikiPage(
+        meta=WikiPageMeta(
+            page_id="page1",
+            category="test",
+            title="Page1",
+            context_level=ContextLevel.DETAIL,
+        ),
+        content="Content about [[Python]]",
+    )
+    wiki_store.write_page(page)
+
+    # Mock LLM: first returns a tool call to read the page, then returns text
+    mock_llm = MockLLM(responses=[
+        AgentResponse(
+            content="I will read page1.",
+            tool_calls=[ToolCall(id="1", name="wiki_read", arguments={"category": "test", "page_id": "page1"})],
+            finish_reason="tool_use",
+        ),
+        AgentResponse(
+            content="I read the page about Python.",
+            tool_calls=[],
+            finish_reason="stop",
+        ),
+    ])
+
+    tools = [WikiReadTool(wiki_store)]
+    executor = ToolExecutor(tools)
+    context_assembler = AgentContextAssembler()
+    loop = AgentLoop(llm=mock_llm, executor=executor, context_assembler=context_assembler, max_turns=10)
+
+    result = await loop.run("Read page1")
+    assert "Python" in result or "page1" in result.lower()
+    assert mock_llm.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_compiler_compile_flow(tmp_path):
+    """Test the IngestPipeline.compile() end-to-end flow with mock stores and LLM."""
+    raw = RawStore(str(tmp_path / "raw"))
+    docling = DoclingStore(str(tmp_path / "parsed"))
+    wiki = WikiStore(str(tmp_path / "wiki"))
+    dag = DagStore(str(tmp_path / "dag.db"))
+    await dag.initialize()
+    vector = VectorStore(str(tmp_path / "chroma"), embedding_function=DummyEmbeddingFunction())
+    log = LogStore(str(tmp_path / "log.md"))
+    llm = FakeLLM()
+    layer_builder = LayerBuilder(llm=llm, wiki_store=wiki)
+    dag_compressor = __import__("app.compiler.dag_compressor", fromlist=["DagCompressor"]).DagCompressor(llm=llm, dag_store=dag)
+    link_engine = LinkEngine()
+
+    pipeline = IngestPipeline(
+        raw_store=raw,
+        docling_store=docling,
+        wiki_store=wiki,
+        vector_store=vector,
+        dag_store=dag,
+        log_store=log,
+        llm=llm,
+        layer_builder=layer_builder,
+        dag_compressor=dag_compressor,
+        link_engine=link_engine,
+    )
+
+    # Store a markdown file in raw
+    raw.store("up-001", "python-tips.md", b"# Python Tips\n\nUse [[asyncio]] for concurrency.")
+
+    # Pre-seed docling store so process_file won't call Docling (which needs a real file)
+    docling.store("up-001_python-tips", {"content": "# Python Tips\n\nUse [[asyncio]] for concurrency."})
+
+    result = await pipeline.compile("up-001", category="prog")
+    assert result.processed == 1
+    assert result.pages_created >= 1
+
+    # Verify wiki page was created
+    l2 = wiki.read_page("prog", "python-tips", ContextLevel.DETAIL)
+    assert l2 is not None
+
+    # Verify vector store was indexed
+    results = vector.search("python tips", top_k=3)
+    assert len(results) >= 1
+
+    # Verify log was written
+    recent = log.get_recent(3)
+    assert len(recent) >= 1
+
+    await dag.close()
+
+
+@pytest.mark.asyncio
+async def test_lint_run_all(tmp_path):
+    """Test that LintChecker.run_all() returns a LintReport with all 6 fields."""
+    wiki = WikiStore(str(tmp_path / "wiki"))
+    dag = DagStore(str(tmp_path / "dag.db"))
+    await dag.initialize()
+
+    # Create a page with a wikilink to a non-existent page
+    page = WikiPage(
+        meta=WikiPageMeta(
+            page_id="mypage",
+            category="demo",
+            title="My Page",
+            context_level=ContextLevel.DETAIL,
+        ),
+        content="This page discusses [[orphan-topic]] and [[missing-link]].",
+    )
+    wiki.write_page(page)
+
+    checker = LintChecker(wiki_store=wiki, dag_store=dag)
+    report = await checker.run_all("demo")
+
+    # Verify all 6 fields exist on the LintReport
+    assert hasattr(report, "category")
+    assert hasattr(report, "orphans")
+    assert hasattr(report, "missing_links")
+    assert hasattr(report, "missing_concepts")
+    assert hasattr(report, "stale_summaries")
+    assert hasattr(report, "contradictions")
+    assert hasattr(report, "data_gaps")
+    assert report.category == "demo"
+
+    # missing_links should contain the orphan-topic and missing-link
+    assert "orphan-topic" in report.missing_links
+    assert "missing-link" in report.missing_links
+
+    await dag.close()
+
+
+@pytest.mark.asyncio
+async def test_answer_filer_integration(tmp_path):
+    """Integration test: AnswerFiler with real WikiStore and LogStore."""
+    wiki = WikiStore(str(tmp_path / "wiki"))
+    log = LogStore(str(tmp_path / "log.md"))
+    llm = FakeLLM()
+    filer = AnswerFiler(llm=llm, wiki_store=wiki, log_store=log)
+
+    # File a valuable answer
+    page_id = await filer.file_answer("tech", "What is async programming?", "Async programming allows concurrent execution...")
+    assert page_id is not None
+
+    # Verify the page exists in wiki
+    detail = wiki.read_page("tech", page_id, ContextLevel.DETAIL)
+    assert detail is not None
+    assert "async programming" in detail.lower()
+
+    # Verify the abstract exists (LLM was provided)
+    abstract = wiki.read_page("tech", page_id, ContextLevel.ABSTRACT)
+    assert abstract is not None
+
+    # Verify the log entry
+    recent = log.get_recent(1)
+    assert len(recent) == 1
+    assert "answer-filed" in recent[0]
