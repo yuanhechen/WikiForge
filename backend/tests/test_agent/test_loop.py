@@ -42,12 +42,6 @@ class EchoTool(Tool):
         return ToolResult(tool_call_id="", content=f"Echo: {arguments.get('text', '')}")
 
 
-class MockWikiStore:
-    """Minimal mock for AgentContextAssembler."""
-    def read_page(self, category, page_id, level):
-        return None
-
-
 @pytest.mark.asyncio
 async def test_loop_exits_after_one_call_when_no_tool_calls():
     """LLM returns pure text with no tool_calls -> loop exits after one LLM call."""
@@ -55,7 +49,7 @@ async def test_loop_exits_after_one_call_when_no_tool_calls():
         AgentResponse(content="Hello, I am done.", tool_calls=[], finish_reason="stop")
     ])
     executor = ToolExecutor(tools=[EchoTool()])
-    assembler = AgentContextAssembler(wiki_store=MockWikiStore())
+    assembler = AgentContextAssembler()
     loop = AgentLoop(llm=mock_llm, executor=executor, context_assembler=assembler, max_turns=10)
 
     result = await loop.run("test input")
@@ -79,7 +73,7 @@ async def test_loop_iterates_twice_with_tool_calls_then_text():
         ),
     ])
     executor = ToolExecutor(tools=[EchoTool()])
-    assembler = AgentContextAssembler(wiki_store=MockWikiStore())
+    assembler = AgentContextAssembler()
     loop = AgentLoop(llm=mock_llm, executor=executor, context_assembler=assembler, max_turns=10)
 
     result = await loop.run("echo hello")
@@ -101,7 +95,7 @@ async def test_loop_stops_at_max_turns():
     ]
     mock_llm = MockLLM(responses=responses)
     executor = ToolExecutor(tools=[EchoTool()])
-    assembler = AgentContextAssembler(wiki_store=MockWikiStore())
+    assembler = AgentContextAssembler()
     loop = AgentLoop(llm=mock_llm, executor=executor, context_assembler=assembler, max_turns=3)
 
     result = await loop.run("keep going")
@@ -122,7 +116,7 @@ async def test_loop_appends_tool_results_to_state():
         AgentResponse(content="Done.", tool_calls=[], finish_reason="stop"),
     ])
     executor = ToolExecutor(tools=[EchoTool()])
-    assembler = AgentContextAssembler(wiki_store=MockWikiStore())
+    assembler = AgentContextAssembler()
     loop = AgentLoop(llm=mock_llm, executor=executor, context_assembler=assembler, max_turns=10)
     state = AgentState()
 
@@ -152,7 +146,7 @@ async def test_loop_with_unknown_tool():
         AgentResponse(content="I see the tool was unknown. Done.", tool_calls=[], finish_reason="stop"),
     ])
     executor = ToolExecutor(tools=[])  # No tools registered
-    assembler = AgentContextAssembler(wiki_store=MockWikiStore())
+    assembler = AgentContextAssembler()
     loop = AgentLoop(llm=mock_llm, executor=executor, context_assembler=assembler, max_turns=10)
 
     result = await loop.run("try unknown tool")

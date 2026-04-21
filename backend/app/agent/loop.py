@@ -19,11 +19,14 @@ Always cite your sources and create wikilinks [[PageName]] between related conce
 
 
 class AgentLoop:
-    def __init__(self, llm: LLMProvider, executor: ToolExecutor, context_assembler: AgentContextAssembler, max_turns: int = 50):
+    def __init__(self, llm: LLMProvider, executor: ToolExecutor, context_assembler: AgentContextAssembler,
+                 max_turns: int = 50, wiki_store=None, vector_store=None):
         self.llm = llm
         self.executor = executor
         self.context_assembler = context_assembler
         self.max_turns = max_turns
+        self.wiki_store = wiki_store
+        self.vector_store = vector_store
 
     async def run(self, user_input: str, state: AgentState | None = None) -> str:
         """Execute the agent loop: call LLM -> parse tool calls -> execute tools -> repeat."""
@@ -36,8 +39,10 @@ class AgentLoop:
         while state.turn_count < state.max_turns:
             state.turn_count += 1
 
-            # 1. Assemble context
-            context_messages = self.context_assembler.assemble_for_agent(state)
+            # 1. Assemble context (pass wiki_store and vector_store for enrichment)
+            context_messages = self.context_assembler.assemble_for_agent(
+                state, wiki_store=self.wiki_store, vector_store=self.vector_store
+            )
 
             # 2. Get tool definitions
             tool_defs = self.executor.get_tool_defs()

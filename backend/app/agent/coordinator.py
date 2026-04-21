@@ -135,7 +135,7 @@ class WorkerAgent:
 
         # Build a tool executor with the available tools
         executor = ToolExecutor(self.tools)
-        context_assembler = AgentContextAssembler(wiki_store=None)  # minimal context
+        context_assembler = AgentContextAssembler()  # unified assembler, wiki_store passed at call time
         loop = AgentLoop(llm=self.llm, executor=executor, context_assembler=context_assembler, max_turns=20)
 
         for file_path in work_group.files:
