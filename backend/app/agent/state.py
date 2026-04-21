@@ -1,9 +1,10 @@
 from dataclasses import dataclass, field
+from app.agent.llm_provider import LLMMessage
 
 
 @dataclass
 class AgentState:
-    messages: list = field(default_factory=list)
+    messages: list[LLMMessage] = field(default_factory=list)
     current_page_id: str | None = None
     current_category: str | None = None
     turn_count: int = 0

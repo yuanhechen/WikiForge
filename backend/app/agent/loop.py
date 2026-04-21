@@ -1,47 +1,70 @@
 import logging
-from app.agent.state import AgentState
-from app.agent.llm_provider import LLMProvider, LLMMessage, ToolDef
+from app.agent.llm_provider import LLMProvider, AgentResponse, LLMMessage, ToolResult
 from app.agent.executor import ToolExecutor
-from app.agent.context import ContextAssembler
+from app.agent.context import AgentContextAssembler
+from app.agent.state import AgentState
 
 logger = logging.getLogger(__name__)
 
+SYSTEM_PROMPT = """You are WikiForge, an AI agent that compiles knowledge into a structured wiki.
+When processing documents, use the available tools to:
+1. Parse documents with docling_parse
+2. Extract entities and concepts with extract_entities
+3. Generate wiki pages at L2, L1, and L0 levels
+4. Find and update cross-references
+5. Detect contradictions between pages
+6. Search and read existing wiki content
+
+Always cite your sources and create wikilinks [[PageName]] between related concepts."""
+
 
 class AgentLoop:
-    def __init__(self, llm: LLMProvider, executor: ToolExecutor, context_assembler: ContextAssembler, max_turns: int = 50):
+    def __init__(self, llm: LLMProvider, executor: ToolExecutor, context_assembler: AgentContextAssembler, max_turns: int = 50):
         self.llm = llm
         self.executor = executor
         self.context_assembler = context_assembler
         self.max_turns = max_turns
 
     async def run(self, user_input: str, state: AgentState | None = None) -> str:
+        """Execute the agent loop: call LLM -> parse tool calls -> execute tools -> repeat."""
         if state is None:
-            state = AgentState()
+            state = AgentState(max_turns=self.max_turns)
 
         state.messages.append(LLMMessage(role="user", content=user_input))
+        last_response = None
 
-        while state.turn_count < self.max_turns:
+        while state.turn_count < state.max_turns:
             state.turn_count += 1
-            context_text = self.context_assembler.assemble(state)
 
-            system_prompt = (
-                "You are WikiForge, a knowledge compilation agent. You process documents, build wiki pages, "
-                "discover cross-references, and answer questions. Use the available tools to accomplish tasks.\n\n"
-                f"Current context:\n{context_text[:10000]}"
-            )
+            # 1. Assemble context
+            context_messages = self.context_assembler.assemble_for_agent(state)
 
-            messages_for_llm = [LLMMessage(role="system", content=system_prompt)] + state.messages[-20:]
+            # 2. Get tool definitions
+            tool_defs = self.executor.get_tool_defs()
 
-            tool_defs = [
-                ToolDef(name=name, description=tool.description, input_schema=tool.input_schema)
-                for name, tool in self.executor._tools.items()
-            ]
+            # 3. Call LLM (non-streaming for reliable tool-call parsing)
+            response = await self.llm.complete(context_messages, tools=tool_defs)
+            last_response = response
 
-            full_response = ""
-            async for chunk in self.llm.stream(messages_for_llm, tools=tool_defs):
-                full_response += chunk
+            # 4. Record assistant message
+            state.messages.append(LLMMessage(
+                role="assistant",
+                content=response.content,
+                tool_calls=response.tool_calls if response.tool_calls else None
+            ))
 
-            state.messages.append(LLMMessage(role="assistant", content=full_response))
-            return full_response
+            # 5. If no tool calls, we're done
+            if not response.tool_calls:
+                return response.content
 
-        return "Max turns reached without completion."
+            # 6. Execute tool calls
+            results = await self.executor.execute_batch(response.tool_calls)
+
+            # 7. Add tool result messages to history
+            for result in results:
+                state.messages.append(LLMMessage(role="tool", tool_result=result))
+
+            # 8. Continue loop (will call LLM again with tool results)
+
+        # Max turns exceeded -- return last response content
+        return last_response.content if last_response else "Agent exceeded maximum turns."

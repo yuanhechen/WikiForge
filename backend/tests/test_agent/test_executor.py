@@ -1,7 +1,7 @@
 import pytest
 from app.agent.executor import ToolExecutor
 from app.agent.tools.base import Tool
-from app.agent.llm_provider import ToolResult
+from app.agent.llm_provider import ToolCall, ToolResult
 
 
 class EchoTool(Tool):
@@ -27,27 +27,55 @@ class WriteTool(Tool):
 async def test_parallel_readonly_execution():
     executor = ToolExecutor(tools=[EchoTool(), WriteTool()])
     calls = [
-        {"id": "c1", "name": "echo", "arguments": {"text": "hello"}},
-        {"id": "c2", "name": "echo", "arguments": {"text": "world"}},
+        ToolCall(id="c1", name="echo", arguments={"text": "hello"}),
+        ToolCall(id="c2", name="echo", arguments={"text": "world"}),
     ]
     results = await executor.execute_batch(calls)
     assert len(results) == 2
+    assert all(isinstance(r, ToolResult) for r in results)
 
 
 @pytest.mark.asyncio
 async def test_write_operations_serialized():
     executor = ToolExecutor(tools=[EchoTool(), WriteTool()])
     calls = [
-        {"id": "c1", "name": "write", "arguments": {"data": "a"}},
-        {"id": "c2", "name": "write", "arguments": {"data": "b"}},
+        ToolCall(id="c1", name="write", arguments={"data": "a"}),
+        ToolCall(id="c2", name="write", arguments={"data": "b"}),
     ]
     results = await executor.execute_batch(calls)
     assert len(results) == 2
+    assert all(isinstance(r, ToolResult) for r in results)
 
 
 @pytest.mark.asyncio
 async def test_unknown_tool():
     executor = ToolExecutor(tools=[EchoTool()])
-    calls = [{"id": "c1", "name": "nonexistent", "arguments": {}}]
+    calls = [ToolCall(id="c1", name="nonexistent", arguments={})]
     results = await executor.execute_batch(calls)
-    assert results[0]["is_error"] is True
+    assert results[0].is_error is True
+    assert "Unknown tool" in results[0].content
+
+
+@pytest.mark.asyncio
+async def test_execute_batch_empty():
+    executor = ToolExecutor(tools=[EchoTool()])
+    results = await executor.execute_batch([])
+    assert results == []
+
+
+@pytest.mark.asyncio
+async def test_tool_call_id_mapping():
+    executor = ToolExecutor(tools=[EchoTool()])
+    calls = [ToolCall(id="my-call-id", name="echo", arguments={"text": "hi"})]
+    results = await executor.execute_batch(calls)
+    assert results[0].tool_call_id == "my-call-id"
+    assert results[0].content == "hi"
+
+
+@pytest.mark.asyncio
+async def test_get_tool_defs():
+    executor = ToolExecutor(tools=[EchoTool(), WriteTool()])
+    defs = executor.get_tool_defs()
+    assert len(defs) == 2
+    names = {d.name for d in defs}
+    assert names == {"echo", "write"}

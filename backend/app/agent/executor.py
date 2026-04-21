@@ -1,37 +1,58 @@
-from app.agent.tools.base import Tool
-from app.agent.llm_provider import ToolResult
-from typing import Any
+import asyncio
+from app.agent.tools.base import Tool, ToolDef
+from app.agent.llm_provider import ToolCall, ToolResult
 
 
 class ToolExecutor:
     def __init__(self, tools: list[Tool]):
-        self._tools = {t.name: t for t in tools}
+        self._tools: dict[str, Tool] = {t.name: t for t in tools}
 
-    def get_tool(self, name: str) -> Tool | None:
-        return self._tools.get(name)
+    def get_tool_defs(self) -> list[ToolDef]:
+        return Tool.collect_defs(list(self._tools.values()))
 
-    async def execute_batch(self, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def execute_batch(self, calls: list[ToolCall]) -> list[ToolResult]:
+        """Execute tool calls. Concurrency-safe tools run in parallel via asyncio.gather."""
+        if not calls:
+            return []
+
+        # Split into parallel-safe and serial
         parallel_calls = []
         serial_calls = []
-        for call in calls:
-            tool = self._tools.get(call["name"])
-            if tool and tool.is_concurrency_safe(call.get("arguments", {})):
-                parallel_calls.append(call)
+        for tc in calls:
+            tool = self._tools.get(tc.name)
+            if not tool:
+                parallel_calls.append((tc, None))  # will produce error
+                continue
+            if not tool.check_permissions(tc.arguments):
+                parallel_calls.append((tc, None))  # permission denied
+                continue
+            if tool.is_concurrency_safe(tc.arguments):
+                parallel_calls.append((tc, tool))
             else:
-                serial_calls.append(call)
+                serial_calls.append((tc, tool))
 
         results = []
-        for call in parallel_calls:
-            tool = self._tools[call["name"]]
-            result = await tool.call(call.get("arguments", {}))
-            results.append({"tool_call_id": call["id"], "content": result.content, "is_error": result.is_error})
 
-        for call in serial_calls:
-            tool = self._tools.get(call["name"])
-            if tool:
-                result = await tool.call(call.get("arguments", {}))
-                results.append({"tool_call_id": call["id"], "content": result.content, "is_error": result.is_error})
-            else:
-                results.append({"tool_call_id": call["id"], "content": f"Unknown tool: {call['name']}", "is_error": True})
+        # Parallel execution
+        if parallel_calls:
+            parallel_results = await asyncio.gather(*[
+                self._execute_single(tc, tool) for tc, tool in parallel_calls
+            ])
+            results.extend(parallel_results)
+
+        # Serial execution
+        for tc, tool in serial_calls:
+            result = await self._execute_single(tc, tool)
+            results.append(result)
 
         return results
+
+    async def _execute_single(self, tc: ToolCall, tool: Tool | None) -> ToolResult:
+        if tool is None:
+            return ToolResult(tool_call_id=tc.id, content=f"Unknown tool: {tc.name}", is_error=True)
+        try:
+            result = await tool.call(tc.arguments)
+            result.tool_call_id = tc.id  # Map result back to the tool call
+            return result
+        except Exception as e:
+            return ToolResult(tool_call_id=tc.id, content=str(e), is_error=True)
