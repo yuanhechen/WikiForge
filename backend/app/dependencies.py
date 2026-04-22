@@ -29,12 +29,13 @@ def get_wiki_store(settings: Settings = Depends(get_settings)) -> WikiStore:
 
 
 @lru_cache
-def _get_vector_store(db_path: str, embedding_base_url: str, embedding_model: str, embedding_dim: int) -> VectorStore:
+def _get_vector_store(db_path: str, embedding_base_url: str, embedding_model: str, embedding_dim: int, embedding_api_key: str) -> VectorStore:
     return VectorStore(
         db_path=db_path,
         embedding_base_url=embedding_base_url,
         embedding_model=embedding_model,
         embedding_dim=embedding_dim,
+        embedding_api_key=embedding_api_key,
     )
 
 
@@ -44,6 +45,7 @@ def get_vector_store(settings: Settings = Depends(get_settings)) -> VectorStore:
         embedding_base_url=settings.embedding_base_url,
         embedding_model=settings.embedding_model,
         embedding_dim=settings.embedding_dim,
+        embedding_api_key=settings.embedding_api_key,
     )
 
 

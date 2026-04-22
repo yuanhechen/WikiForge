@@ -1,5 +1,6 @@
+import httpx
 from fastapi import APIRouter, Depends
-from app.dependencies import get_settings
+from app.dependencies import get_settings, _get_vector_store
 from app.config import Settings
 
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -15,6 +16,10 @@ async def get_settings_api(settings: Settings = Depends(get_settings)):
         "anthropic_model": settings.anthropic_model,
         "has_openai_key": bool(settings.openai_api_key),
         "has_anthropic_key": bool(settings.anthropic_api_key),
+        "embedding_base_url": settings.embedding_base_url,
+        "embedding_model": settings.embedding_model,
+        "embedding_dim": settings.embedding_dim,
+        "has_embedding_key": bool(settings.embedding_api_key),
     }
 
 
@@ -51,6 +56,10 @@ async def update_settings_api(
         "anthropic_api_key": "ANTHROPIC_API_KEY",
         "anthropic_base_url": "ANTHROPIC_BASE_URL",
         "anthropic_model": "ANTHROPIC_MODEL",
+        "embedding_base_url": "EMBEDDING_BASE_URL",
+        "embedding_api_key": "EMBEDDING_API_KEY",
+        "embedding_model": "EMBEDDING_MODEL",
+        "embedding_dim": "EMBEDDING_DIM",
     }
 
     for field_name, env_name in allowed_keys.items():
@@ -63,5 +72,32 @@ async def update_settings_api(
 
     # Clear lru_cache so next request picks up new settings
     get_settings.cache_clear()
+    _get_vector_store.cache_clear()
 
     return {"status": "updated"}
+
+
+@router.post("/models")
+async def list_models(message: dict):
+    """List models from an OpenAI-compatible /v1/models endpoint.
+
+    Accepts: {"base_url": "...", "api_key": "..."}
+    Returns: {"models": ["model1", "model2", ...]}
+    """
+    base_url = message.get("base_url", "")
+    api_key = message.get("api_key", "")
+    if not base_url:
+        return {"models": []}
+
+    try:
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        url = f"{base_url.rstrip('/')}/models"
+        resp = httpx.get(url, headers=headers, timeout=10.0)
+        resp.raise_for_status()
+        data = resp.json()
+        models = [m["id"] for m in data.get("data", [])]
+        return {"models": sorted(models)}
+    except Exception as e:
+        return {"models": [], "error": str(e)}

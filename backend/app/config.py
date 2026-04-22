@@ -21,7 +21,8 @@ class Settings(BaseSettings):
     anthropic_model: str = "claude-sonnet-4-6"
     cors_origins: str = "http://localhost:3000"
     embedding_base_url: str = "http://localhost:8084/v1"
-    embedding_model: str = "Qwen3-Embedding"
+    embedding_api_key: str = ""
+    embedding_model: str = "Qwen/Qwen3-Embedding-0.6B"
     embedding_dim: int = 1024
 
     _ENV_FILE = str(_BACKEND_DIR / ".env")

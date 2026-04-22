@@ -15,11 +15,13 @@ import httpx
 
 class VectorStore:
     def __init__(self, db_path: str, embedding_base_url: str = "http://localhost:8084/v1",
-                 embedding_model: str = "Qwen3-Embedding", embedding_dim: int = 1024):
+                 embedding_model: str = "Qwen3-Embedding", embedding_dim: int = 1024,
+                 embedding_api_key: str = ""):
         self._db_path = db_path
         self._embedding_base_url = embedding_base_url
         self._embedding_model = embedding_model
         self._embedding_dim = embedding_dim
+        self._embedding_api_key = embedding_api_key
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
@@ -40,9 +42,13 @@ class VectorStore:
     def _embed(self, text: str) -> list[float]:
         """Call embedding API and return a float vector."""
         try:
+            headers = {}
+            if self._embedding_api_key:
+                headers["Authorization"] = f"Bearer {self._embedding_api_key}"
             resp = httpx.post(
                 f"{self._embedding_base_url}/embeddings",
                 json={"model": self._embedding_model, "input": text},
+                headers=headers or None,
                 timeout=30,
             )
             resp.raise_for_status()
@@ -56,9 +62,13 @@ class VectorStore:
         if not texts:
             return []
         try:
+            headers = {}
+            if self._embedding_api_key:
+                headers["Authorization"] = f"Bearer {self._embedding_api_key}"
             resp = httpx.post(
                 f"{self._embedding_base_url}/embeddings",
                 json={"model": self._embedding_model, "input": texts},
+                headers=headers or None,
                 timeout=60,
             )
             resp.raise_for_status()
