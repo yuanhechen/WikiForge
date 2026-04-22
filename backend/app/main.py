@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import Settings
 from app.storage.dag_store import DagStore
 from app.api import upload, wiki, chat, search, graph, lint
+from app.api import compile as compile_api
 from app.api import settings as settings_api
 from app.dependencies import get_settings
 
@@ -39,6 +40,7 @@ app.include_router(chat.router)
 app.include_router(search.router)
 app.include_router(graph.router)
 app.include_router(lint.router)
+app.include_router(compile_api.router)
 app.include_router(settings_api.router)
 
 

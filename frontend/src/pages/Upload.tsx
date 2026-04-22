@@ -9,11 +9,21 @@ export default function Upload() {
   const [progress, setProgress] = useState<string>('');
   const folderInputRef = useRef<HTMLInputElement>(null);
 
+  // Compile state
+  const [category, setCategory] = useState('');
+  const [compiling, setCompiling] = useState(false);
+  const [compileStatus, setCompileStatus] = useState('');
+  const [compileResult, setCompileResult] = useState<any>(null);
+
   const handleUpload = async () => {
     if (!files || files.length === 0) return;
     setUploading(true);
     setStatus('Uploading...');
     setProgress(`0/${files.length} files`);
+    // Reset compile state on new upload
+    setCompileStatus('');
+    setCompileResult(null);
+    setCategory('');
 
     try {
       const fileArray = Array.from(files);
@@ -26,6 +36,40 @@ export default function Upload() {
       setStatus(`Upload failed: ${err.message || err}`);
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleCompile = async () => {
+    if (!uploadId || !category.trim()) return;
+    setCompiling(true);
+    setCompileStatus('pending');
+    setCompileResult(null);
+
+    try {
+      await apiClient.compile(uploadId, category.trim());
+
+      const poll = async () => {
+        try {
+          const res = await apiClient.getCompileStatus(uploadId);
+          setCompileStatus(res.status);
+          if (res.status === 'completed') {
+            setCompileResult(res.result);
+            setCompiling(false);
+          } else if (res.status === 'failed') {
+            setCompileResult(res.error || 'Compilation failed');
+            setCompiling(false);
+          } else {
+            setTimeout(poll, 2000);
+          }
+        } catch {
+          setTimeout(poll, 2000);
+        }
+      };
+      poll();
+    } catch (err: any) {
+      setCompileStatus('failed');
+      setCompileResult(err.message || err);
+      setCompiling(false);
     }
   };
 
@@ -58,10 +102,47 @@ export default function Upload() {
       </div>
       {progress && <p style={{ fontSize: '0.85rem', color: '#666' }}>{progress}</p>}
       {status && <p>{status}</p>}
-      {uploadId && (
-        <p>
-          Processing started. <a href="/wiki">View Wiki</a>
-        </p>
+
+      {/* Compile section — shown after upload succeeds */}
+      {uploadId && compileStatus !== 'completed' && (
+        <div style={{ marginTop: '1rem', padding: '1rem', border: '1px solid #ddd', borderRadius: '4px' }}>
+          <p>Upload ID: <strong>{uploadId}</strong></p>
+          <p>Files saved. Enter a category and compile:</p>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <input
+              type="text"
+              placeholder="Category name"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              disabled={compiling}
+              style={{ padding: '0.4rem', borderRadius: '4px', border: '1px solid #ccc' }}
+            />
+            <button
+              onClick={handleCompile}
+              disabled={compiling || !category.trim()}
+              style={{ padding: '0.4rem 1rem' }}
+            >
+              {compiling ? 'Compiling...' : 'Compile'}
+            </button>
+          </div>
+          {compileStatus === 'pending' && (
+            <p style={{ marginTop: '0.5rem', color: '#666' }}>Compilation in progress...</p>
+          )}
+          {compileStatus === 'failed' && (
+            <p style={{ marginTop: '0.5rem', color: 'red' }}>Compilation failed: {compileResult}</p>
+          )}
+        </div>
+      )}
+
+      {/* Compile completed */}
+      {compileStatus === 'completed' && uploadId && (
+        <div style={{ marginTop: '1rem' }}>
+          <p style={{ color: 'green' }}>
+            Compilation complete: {compileResult?.pages_created} pages created
+            ({compileResult?.processed} processed, {compileResult?.failed} failed).
+          </p>
+          <p><a href="/wiki">View Wiki</a></p>
+        </div>
       )}
     </div>
   );

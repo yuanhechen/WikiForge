@@ -57,6 +57,38 @@ class ApiClient {
   async runLint(category: string): Promise<any> {
     return this.fetch(`/lint/${category}`, { method: 'POST' });
   }
+
+  async compile(uploadId: string, category: string): Promise<{ upload_id: string; category: string; status: string }> {
+    return this.fetch('/compile/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ upload_id: uploadId, category }),
+    });
+  }
+
+  async getCompileStatus(uploadId: string): Promise<{ status: string; result?: any; error?: string }> {
+    return this.fetch(`/upload/status/${uploadId}`);
+  }
+
+  async getSettings(): Promise<any> {
+    return this.fetch('/settings/');
+  }
+
+  async updateSettings(data: Record<string, any>): Promise<any> {
+    return this.fetch('/settings/', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  }
+
+  async listModels(baseUrl: string, apiKey: string): Promise<{ models: string[]; error?: string }> {
+    return this.fetch('/settings/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ base_url: baseUrl, api_key: apiKey }),
+    });
+  }
 }
 
 export const apiClient = new ApiClient();
