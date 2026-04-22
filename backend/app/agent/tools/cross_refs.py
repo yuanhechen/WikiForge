@@ -32,13 +32,11 @@ class FindCrossRefsTool(Tool):
         }
 
     async def call(self, arguments: dict[str, Any]) -> ToolResult:
-        from app.models.wiki import ContextLevel
-
         category = arguments["category"]
         pages: dict[str, str] = {}
         try:
             for page_id in self._store.list_pages(category):
-                content = self._store.read_page(category, page_id, ContextLevel.DETAIL)
+                content = self._store.read_page_fallback(category, page_id)
                 if content:
                     pages[page_id] = content
         except Exception as e:
@@ -108,7 +106,7 @@ class UpdateCrossRefsTool(Tool):
         page_id = arguments["page_id"]
         new_links = arguments["new_links"]
 
-        content = self._store.read_page(category, page_id, ContextLevel.DETAIL)
+        content = self._store.read_page_fallback(category, page_id)
         if content is None:
             return ToolResult(
                 tool_call_id="",

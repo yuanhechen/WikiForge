@@ -30,8 +30,9 @@ class WikiReadTool(Tool):
     async def call(self, arguments: dict[str, Any]) -> ToolResult:
         from app.models.wiki import ContextLevel
 
-        content = self._store.read_page(
-            arguments["category"], arguments["page_id"], ContextLevel.DETAIL
+        content = self._store.read_page_fallback(
+            arguments["category"], arguments["page_id"],
+            levels=(ContextLevel.DETAIL, ContextLevel.OVERVIEW, ContextLevel.ABSTRACT),
         )
         if content is None:
             return ToolResult(
@@ -69,9 +70,7 @@ class WikiGrepTool(Tool):
         matches = []
         for category in self._store.list_categories():
             for page_id in self._store.list_pages(category):
-                from app.models.wiki import ContextLevel
-
-                content = self._store.read_page(category, page_id, ContextLevel.DETAIL)
+                content = self._store.read_page_fallback(category, page_id)
                 if content and re.search(pattern, content, re.IGNORECASE):
                     matches.append(f"--- {category}/{page_id} ---\n{content[:500]}\n")
         if not matches:
@@ -105,8 +104,9 @@ class WikiDescribeTool(Tool):
     async def call(self, arguments: dict[str, Any]) -> ToolResult:
         from app.models.wiki import ContextLevel
 
-        content = self._store.read_page(
-            arguments["category"], arguments["page_id"], ContextLevel.ABSTRACT
+        content = self._store.read_page_fallback(
+            arguments["category"], arguments["page_id"],
+            levels=(ContextLevel.ABSTRACT, ContextLevel.OVERVIEW, ContextLevel.DETAIL),
         )
         if content is None:
             return ToolResult(tool_call_id="", content="Page not found.", is_error=True)

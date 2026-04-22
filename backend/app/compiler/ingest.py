@@ -9,13 +9,19 @@ logger = logging.getLogger(__name__)
 _EXTENSION_MAP = {
     ".pdf": "pdf",
     ".jpg": "image", ".jpeg": "image", ".png": "image", ".tif": "image", ".tiff": "image", ".bmp": "image", ".webp": "image",
-    ".docx": "docx", ".dotx": "docx", ".docm": "docx",
+    ".docx": "docx", ".dotx": "docx", ".docm": "docx", ".doc": "doc",
     ".pptx": "pptx", ".potx": "pptx", ".ppsx": "pptx",
     ".xlsx": "xlsx", ".xlsm": "xlsx",
     ".html": "html", ".htm": "html",
-    ".md": "md", ".txt": "md",
+    ".md": "text", ".txt": "text", ".csv": "csv",
     ".wav": "audio", ".mp3": "audio", ".m4a": "audio", ".flac": "audio",
 }
+
+# Formats that should be read directly as text, not parsed through Docling
+_DIRECT_TEXT_FORMATS = {"text", "csv"}
+
+# Formats Docling doesn't support natively — need LibreOffice conversion
+_LEGACY_OFFICE_FORMATS = {"doc"}
 
 
 @dataclass
@@ -55,6 +61,14 @@ class IngestPipeline:
         self.dag_compressor = dag_compressor
         self.link_engine = link_engine
         self.router = FormatRouter()
+        self._converter = None
+
+    def _get_converter(self):
+        """Lazily create and reuse a single DocumentConverter instance."""
+        if self._converter is None:
+            from docling.document_converter import DocumentConverter
+            self._converter = DocumentConverter()
+        return self._converter
 
     async def process_file(self, upload_id: str, filename: str) -> IngestResult:
         format_type = self.router.route(filename)
@@ -72,7 +86,17 @@ class IngestPipeline:
             if format_type == "audio":
                 return IngestResult(doc_id="", format_type=format_type, status="unprocessed", error="Audio pipeline not yet supported")
 
-            result_dict = await self._parse_with_docling(file_path, format_type)
+            if format_type in _DIRECT_TEXT_FORMATS:
+                # Read text/CSV files directly without Docling
+                result_dict = await self._read_text_file(file_path, format_type)
+            elif format_type in _LEGACY_OFFICE_FORMATS:
+                # Try Docling first; if it fails, try LibreOffice conversion
+                try:
+                    result_dict = await self._parse_with_docling(file_path, format_type)
+                except Exception:
+                    result_dict = await self._convert_legacy_office(file_path, format_type)
+            else:
+                result_dict = await self._parse_with_docling(file_path, format_type)
             self.docling_store.store(doc_id, result_dict)
             self.log_store.append("ingest", filename, f"Format: {format_type}, Status: success")
             return IngestResult(doc_id=doc_id, format_type=format_type, status="success")
@@ -82,11 +106,117 @@ class IngestPipeline:
             return IngestResult(doc_id="", format_type=format_type, status="failed", error=str(e))
 
     async def _parse_with_docling(self, file_path: str, format_type: str) -> dict:
-        from docling.document_converter import DocumentConverter
-
-        converter = DocumentConverter()
+        converter = self._get_converter()
         result = await asyncio.to_thread(converter.convert, file_path)
-        return result.document.export_to_dict()
+        doc_dict = result.document.export_to_dict()
+        # Also store markdown text for reliable content extraction
+        md_text = result.document.export_to_markdown()
+        doc_dict["_markdown_text"] = md_text
+        return doc_dict
+
+    async def _read_text_file(self, file_path: str, format_type: str) -> dict:
+        """Read text/CSV files directly without Docling.
+
+        Tries UTF-8 first, then GBK/GB2312 for Chinese-encoded files.
+        Returns a dict with _markdown_text for compatibility with _extract_text.
+        """
+        # Read with encoding detection
+        content = None
+        for encoding in ("utf-8", "gbk", "gb2312", "latin-1"):
+            try:
+                content = await asyncio.to_thread(
+                    lambda: Path(file_path).read_text(encoding=encoding)
+                )
+                break
+            except (UnicodeDecodeError, UnicodeError):
+                continue
+
+        if content is None:
+            raise ValueError(f"Could not decode text file: {file_path}")
+
+        # For CSV, format as a simple table in markdown
+        if format_type == "csv":
+            lines = content.strip().split("\n")
+            if lines:
+                # Detect delimiter
+                first_line = lines[0]
+                delimiter = "|" if "|" in first_line else ("," if "," in first_line else "\t")
+                # Format as markdown table
+                rows = [line.split(delimiter) for line in lines if line.strip()]
+                if rows:
+                    # Build markdown table
+                    header = "| " + " | ".join(cell.strip() for cell in rows[0]) + " |"
+                    separator = "| " + " | ".join("---" for _ in rows[0]) + " |"
+                    body_lines = ["| " + " | ".join(cell.strip() for cell in row) + " |" for row in rows[1:]]
+                    content = header + "\n" + separator + "\n" + "\n".join(body_lines)
+
+        return {"_markdown_text": content, "content": content}
+
+    async def _convert_legacy_office(self, file_path: str, format_type: str) -> dict:
+        """Convert legacy Office formats (.doc) via LibreOffice, then parse with Docling.
+
+        Falls back to olefile text extraction if LibreOffice is not available.
+        """
+        import shutil
+        import tempfile
+
+        libreoffice_cmd = shutil.which("libreoffice") or shutil.which("soffice")
+        if libreoffice_cmd is None:
+            logger.warning(f"LibreOffice not found — trying olefile for .doc: {file_path}")
+            # Try olefile to extract text from .doc binary
+            try:
+                import olefile
+                ole = await asyncio.to_thread(olefile.OleFileIO, file_path)
+                if ole.exists("WordDocument"):
+                    # Try to read the 1Table or 0Table stream which contains text
+                    for stream_name in ["1Table", "0Table"]:
+                        if ole.exists(stream_name):
+                            data = await asyncio.to_thread(ole.openstream, stream_name)
+                            content_bytes = await asyncio.to_thread(data.read)
+                            # Try to decode
+                            for enc in ("utf-16-le", "gbk", "gb2312", "latin-1"):
+                                try:
+                                    content = content_bytes.decode(enc, errors="ignore")
+                                    # Filter to printable only
+                                    content = "".join(c for c in content if c.isprintable() or c in "\n\r\t")
+                                    content = content.strip()
+                                    if len(content) > 50:
+                                        ole.close()
+                                        return {"_markdown_text": content, "content": content}
+                                except Exception:
+                                    continue
+                ole.close()
+            except ImportError:
+                logger.warning("olefile not installed, cannot extract .doc text")
+            except Exception as e:
+                logger.warning(f"olefile extraction failed: {e}")
+
+            raise ValueError(
+                f"Cannot parse .doc file: LibreOffice not found and olefile extraction failed. "
+                f"Install LibreOffice or `pip install olefile` for .doc support: {file_path}"
+            )
+
+        # Convert .doc to .docx via LibreOffice
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cmd = [
+                libreoffice_cmd, "--headless", "--convert-to", "docx",
+                "--outdir", tmpdir, file_path,
+            ]
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+
+            if proc.returncode != 0:
+                raise ValueError(f"LibreOffice conversion failed: {stderr.decode(errors='ignore')}")
+
+            # Find the converted .docx file
+            converted_path = Path(tmpdir) / (Path(file_path).stem + ".docx")
+            if not converted_path.exists():
+                raise ValueError(f"LibreOffice did not produce output: {file_path}")
+
+            # Parse the converted .docx with Docling
+            return await self._parse_with_docling(str(converted_path), "docx")
 
     async def compile(self, upload_id: str, category: str | None = None) -> CompileResult:
         """End-to-end: parse -> extract -> L2 -> L1/L0 -> DAG -> links -> vectorize -> log"""
@@ -183,49 +313,87 @@ class IngestPipeline:
     def _extract_text(self, doc_data: dict) -> str:
         """Extract readable text from DoclingDocument dict.
 
-        The Docling document structure varies across formats. This method
-        tries several known key paths with fallbacks.
+        Priority order:
+        1. _markdown_text (export_to_markdown output, best quality)
+        2. texts key (Docling v2 top-level text items)
+        3. body.children with $ref resolution (Docling v2 structure)
+        4. main-text / content / body (legacy paths)
+        5. Fallback: stringification (truncated)
         """
+        # 1. Prefer markdown text (stored by _parse_with_docling)
+        if "_markdown_text" in doc_data:
+            md = doc_data["_markdown_text"]
+            if md and md.strip():
+                return md
+
         texts: list[str] = []
 
-        # Try "main-text" key (Docling v2 structure)
+        # 2. Docling v2: texts top-level key
+        if "texts" in doc_data:
+            for item in doc_data["texts"]:
+                if isinstance(item, dict) and "text" in item:
+                    text = item["text"]
+                    if text and text.strip():
+                        texts.append(text)
+            if texts:
+                return "\n".join(texts)
+
+        # 3. Docling v2: body.children with $ref resolution
+        if "body" in doc_data and isinstance(doc_data["body"], dict) and "children" in doc_data["body"]:
+            children = doc_data["body"]["children"]
+            if isinstance(children, list):
+                ref_prefix = "#/texts/"
+                for child in children:
+                    if isinstance(child, dict) and "$ref" in child:
+                        ref = child["$ref"]
+                        if isinstance(ref, str) and ref.startswith(ref_prefix):
+                            try:
+                                idx = int(ref[len(ref_prefix):])
+                                text_item = doc_data.get("texts", [])[idx] if idx < len(doc_data.get("texts", [])) else None
+                                if isinstance(text_item, dict) and "text" in text_item:
+                                    t = text_item["text"]
+                                    if t and t.strip():
+                                        texts.append(t)
+                            except (ValueError, IndexError):
+                                pass
+                    elif isinstance(child, dict) and "text" in child:
+                        t = child["text"]
+                        if t and t.strip():
+                            texts.append(t)
+            if texts:
+                return "\n".join(texts)
+
+        # 4. main-text key (legacy)
         if "main-text" in doc_data:
             for item in doc_data["main-text"]:
                 if isinstance(item, dict) and "text" in item:
                     texts.append(item["text"])
                 elif isinstance(item, str):
                     texts.append(item)
+            if texts:
+                return "\n".join(texts)
 
-        # Try "texts" key (alternative Docling structure)
-        if not texts and "texts" in doc_data:
-            for item in doc_data["texts"]:
-                if isinstance(item, dict) and "text" in item:
-                    texts.append(item["text"])
-                elif isinstance(item, str):
-                    texts.append(item)
-
-        # Try "content" key (some export formats)
-        if not texts and "content" in doc_data:
+        # 5. content key
+        if "content" in doc_data:
             content = doc_data["content"]
             if isinstance(content, str):
-                texts.append(content)
+                return content
             elif isinstance(content, list):
                 for item in content:
                     if isinstance(item, dict) and "text" in item:
                         texts.append(item["text"])
                     elif isinstance(item, str):
                         texts.append(item)
+            if texts:
+                return "\n".join(texts)
 
-        # Try "body" key
-        if not texts and "body" in doc_data:
+        # 6. body as string or dict with text (no children)
+        if "body" in doc_data:
             body = doc_data["body"]
             if isinstance(body, str):
-                texts.append(body)
+                return body
             elif isinstance(body, dict) and "text" in body:
-                texts.append(body["text"])
-
-        if texts:
-            return "\n".join(texts)
+                return body["text"]
 
         # Fallback: stringify the entire dict (truncated)
         logger.warning("Could not find text in Docling document, using fallback stringification")

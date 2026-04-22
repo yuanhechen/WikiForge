@@ -43,14 +43,12 @@ class WikiExpandTool(Tool):
         return False
 
     async def call(self, arguments: dict[str, Any]) -> ToolResult:
-        from app.models.wiki import ContextLevel
-
         page_id = arguments["page_id"]
         category = arguments["category"]
         max_depth = arguments.get("max_depth", 2)
 
-        # Read the main page at L2 (detail)
-        main_content = self._store.read_page(category, page_id, ContextLevel.DETAIL)
+        # Read the main page (fall back through levels)
+        main_content = self._store.read_page_fallback(category, page_id)
         if main_content is None:
             return ToolResult(
                 tool_call_id="",
@@ -70,8 +68,8 @@ class WikiExpandTool(Tool):
                 # Normalize link to page_id format
                 link_id = link.strip().lower().replace(" ", "-")
                 if link_id in all_pages:
-                    linked_content = self._store.read_page(
-                        category, link_id, ContextLevel.DETAIL
+                    linked_content = self._store.read_page_fallback(
+                        category, link_id
                     )
                     if linked_content:
                         sections.append(f"# {link_id}\n{linked_content}")

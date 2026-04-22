@@ -1,4 +1,5 @@
 import logging
+from typing import AsyncGenerator
 from app.agent.llm_provider import LLMProvider, AgentResponse, LLMMessage, ToolResult
 from app.agent.executor import ToolExecutor
 from app.agent.context import AgentContextAssembler
@@ -73,3 +74,82 @@ class AgentLoop:
 
         # Max turns exceeded -- return last response content
         return last_response.content if last_response else "Agent exceeded maximum turns."
+
+    async def run_streaming(self, user_input: str, state: AgentState | None = None) -> AsyncGenerator[dict, None]:
+        """Execute the agent loop, yielding events for each step.
+
+        Event types:
+        - {"type": "tool_call", "tool": "...", "arguments": {...}}
+        - {"type": "tool_result", "tool": "...", "content": "...", "is_error": bool}
+        - {"type": "text", "content": "..."}
+        - {"type": "thinking", "content": "..."}  -- assistant thinking text before tool calls
+        """
+        if state is None:
+            state = AgentState(max_turns=self.max_turns)
+
+        state.messages.append(LLMMessage(role="user", content=user_input))
+        last_response = None
+
+        while state.turn_count < state.max_turns:
+            state.turn_count += 1
+
+            # 1. Assemble context
+            context_messages = self.context_assembler.assemble_for_agent(
+                state, wiki_store=self.wiki_store, vector_store=self.vector_store
+            )
+
+            # 2. Get tool definitions
+            tool_defs = self.executor.get_tool_defs()
+
+            # 3. Call LLM
+            response = await self.llm.complete(context_messages, tools=tool_defs)
+            last_response = response
+
+            # 4. Record assistant message
+            state.messages.append(LLMMessage(
+                role="assistant",
+                content=response.content,
+                tool_calls=response.tool_calls if response.tool_calls else None
+            ))
+
+            # 5. If assistant has thinking text + tool calls, emit thinking event
+            if response.tool_calls and response.content and response.content.strip():
+                yield {"type": "thinking", "content": response.content}
+
+            # 6. If no tool calls, yield final text and return
+            if not response.tool_calls:
+                yield {"type": "text", "content": response.content}
+                return
+
+            # 7. Emit tool call events, then execute
+            for tc in response.tool_calls:
+                yield {"type": "tool_call", "tool": tc.name, "arguments": tc.arguments}
+
+            results = await self.executor.execute_batch(response.tool_calls)
+
+            # 8. Emit tool result events
+            for result in results:
+                # Find the tool name from the call that produced this result
+                tool_name = ""
+                for tc in response.tool_calls:
+                    if tc.id == result.tool_call_id:
+                        tool_name = tc.name
+                        break
+                yield {
+                    "type": "tool_result",
+                    "tool": tool_name,
+                    "content": result.content[:2000] if result.content else "",
+                    "is_error": result.is_error,
+                }
+
+            # 9. Add tool result messages to history
+            for result in results:
+                state.messages.append(LLMMessage(role="tool", tool_result=result))
+
+            # 10. Continue loop
+
+        # Max turns exceeded
+        if last_response and last_response.content:
+            yield {"type": "text", "content": last_response.content}
+        else:
+            yield {"type": "text", "content": "Agent exceeded maximum turns."}

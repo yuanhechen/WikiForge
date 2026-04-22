@@ -1,9 +1,9 @@
 import pytest
+import math
 import tempfile
 from pathlib import Path
 from typing import Any, AsyncGenerator
-
-from chromadb.api.types import EmbeddingFunction
+from unittest.mock import patch
 
 from app.storage.raw_store import RawStore
 from app.storage.docling_store import DoclingStore
@@ -13,6 +13,24 @@ from app.storage.vector_store import VectorStore
 from app.storage.log_store import LogStore
 from app.compiler.ingest import FormatRouter, IngestPipeline
 from app.compiler.layer_builder import LayerBuilder
+
+
+def _mock_embedding(text: str) -> list[float]:
+    """Deterministic mock embedding for tests (no real API calls)."""
+    dim = 1024
+    vec = [0.0] * dim
+    for i, ch in enumerate(text[:dim]):
+        vec[i % dim] += ord(ch) / 1000.0
+    for i in range(min(len(text), dim)):
+        vec[i] += (hash(text) % 100) / 10000.0
+    norm = math.sqrt(sum(v * v for v in vec))
+    if norm > 0:
+        vec = [v / norm for v in vec]
+    return vec
+
+
+def _mock_embed_batch(texts: list[str]) -> list[list[float]]:
+    return [_mock_embedding(t) for t in texts]
 from app.compiler.link_engine import LinkEngine
 from app.compiler.answer_filing import AnswerFiler
 from app.lint.checker import LintChecker
@@ -24,34 +42,6 @@ from app.agent.llm_provider import (
 )
 from app.agent.tools.wiki_query import WikiReadTool
 from app.models.wiki import WikiPage, WikiPageMeta, ContextLevel
-
-
-_DIM = 384
-
-
-class DummyEmbeddingFunction(EmbeddingFunction[Any]):
-    """Bag-of-words embedding for tests — no network calls."""
-
-    def __init__(self) -> None:
-        self._vocab: dict[str, int] = {}
-
-    def _tokenize(self, text: str) -> list[str]:
-        return text.lower().split()
-
-    def _vec_for_text(self, text: str) -> list[float]:
-        tokens = self._tokenize(text)
-        vec = [0.0] * _DIM
-        for token in tokens:
-            if token not in self._vocab:
-                self._vocab[token] = len(self._vocab) % _DIM
-            idx = self._vocab[token]
-            vec[idx] += 1.0
-        norm = sum(v * v for v in vec) ** 0.5 or 1.0
-        return [v / norm for v in vec]
-
-    def __call__(self, input: Any) -> Any:  # noqa: A002
-        texts = input if isinstance(input, list) else [input]
-        return [self._vec_for_text(t) for t in texts]
 
 
 class FakeLLM(LLMProvider):
@@ -99,7 +89,7 @@ class MockLLM(LLMProvider):
 def test_format_router():
     router = FormatRouter()
     assert router.route("report.pdf") == "pdf"
-    assert router.route("notes.md") == "md"
+    assert router.route("notes.md") == "text"  # .md now routes to text (direct read)
     assert router.route("data.xyz") == "unknown"
 
 
@@ -110,7 +100,9 @@ async def test_full_ingest_and_query_flow(tmp_path):
     wiki = WikiStore(str(tmp_path / "wiki"))
     dag = DagStore(str(tmp_path / "dag.db"))
     await dag.initialize()
-    vector = VectorStore(str(tmp_path / "chroma"), embedding_function=DummyEmbeddingFunction())
+    vector = VectorStore(str(tmp_path / "search.db"))
+    patch.object(vector, '_embed', side_effect=_mock_embedding).start()
+    patch.object(vector, '_embed_batch', side_effect=_mock_embed_batch).start()
     log = LogStore(str(tmp_path / "log.md"))
     llm = FakeLLM()
 
@@ -223,7 +215,9 @@ async def test_compiler_compile_flow(tmp_path):
     wiki = WikiStore(str(tmp_path / "wiki"))
     dag = DagStore(str(tmp_path / "dag.db"))
     await dag.initialize()
-    vector = VectorStore(str(tmp_path / "chroma"), embedding_function=DummyEmbeddingFunction())
+    vector = VectorStore(str(tmp_path / "search.db"))
+    patch.object(vector, '_embed', side_effect=_mock_embedding).start()
+    patch.object(vector, '_embed_batch', side_effect=_mock_embed_batch).start()
     log = LogStore(str(tmp_path / "log.md"))
     llm = FakeLLM()
     layer_builder = LayerBuilder(llm=llm, wiki_store=wiki)

@@ -36,18 +36,14 @@ class DetectContradictionsTool(Tool):
         }
 
     async def call(self, arguments: dict[str, Any]) -> ToolResult:
-        from app.models.wiki import ContextLevel
-
         category = arguments["category"]
         entity_name = arguments["entity_name"]
         page_ids = arguments["page_ids"]
 
-        # Collect relevant page content
+        # Collect relevant page content (fall back through levels)
         page_contents = []
         for pid in page_ids:
-            content = self._store.read_page(category, pid, ContextLevel.OVERVIEW)
-            if content is None:
-                content = self._store.read_page(category, pid, ContextLevel.DETAIL)
+            content = self._store.read_page_fallback(category, pid)
             if content:
                 page_contents.append(f"### Page: {pid}\n{content[:2000]}")
 

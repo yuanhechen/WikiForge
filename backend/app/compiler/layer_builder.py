@@ -6,6 +6,14 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Regex to strip YAML frontmatter (--- delimited block at the start of text)
+_FRONTMATTER_RE = re.compile(r'^---\s*\n.*?\n---\s*\n', re.DOTALL)
+
+
+def _strip_frontmatter(text: str) -> str:
+    """Strip YAML frontmatter (--- delimited) from text."""
+    return _FRONTMATTER_RE.sub('', text).strip()
+
 
 class LayerBuilder:
     def __init__(self, llm, wiki_store):
@@ -19,12 +27,15 @@ class LayerBuilder:
         Falls back to raw content wrapping if LLM is not available.
         """
         if self.llm is not None:
-            wiki_content = await self._llm_generate_l2(category, page_id, content, source_file)
+            raw_llm_output = await self._llm_generate_l2(category, page_id, content, source_file)
+            # Extract tags from LLM output BEFORE stripping frontmatter
+            tags = self._extract_tags(raw_llm_output)
+            # Strip frontmatter for stored content (tags are stored separately in meta)
+            wiki_content = _strip_frontmatter(raw_llm_output)
         else:
             # Fallback: wrap raw content with basic frontmatter
             wiki_content = f"# {page_id.replace('-', ' ').title()}\n\n{content}"
-
-        tags = self._extract_tags(wiki_content)
+            tags = []
 
         page = WikiPage(
             meta=WikiPageMeta(
@@ -49,6 +60,11 @@ Include:
 2. Markdown body with headers, sections, and [[wikilinks]] to key concepts
 3. A summary section at the top
 
+IMPORTANT: The source content may contain OCR artifacts from PDF decorative borders and patterns
+(random symbols like ¨ ∷ ∶ ⼍ ˉ Ⅱ etc., decorative lines, page numbers embedded in borders).
+You MUST clean all of these — remove decorative garble, keep only the actual text content.
+Reconstruct readable sentences from any fragmented OCR output.
+
 Source file: {source_file}
 Category: {category}
 
@@ -68,10 +84,16 @@ Generate the wiki page in Markdown format:"""
 
     async def generate_l1(self, category: str, page_id: str, l2_content: str) -> WikiPage:
         """Generate L1 (overview) wiki page from L2 content."""
+        # Strip any frontmatter from L2 content before passing to L1
+        clean_l2 = _strip_frontmatter(l2_content)
         if self.llm is not None:
-            overview_text = await self._llm_generate_l1(category, page_id, l2_content)
+            overview_text = await self._llm_generate_l1(category, page_id, clean_l2)
+            # Enforce hard limit: LLM may ignore the token limit
+            if len(overview_text) > 8000:
+                logger.warning(f"L1 output too long ({len(overview_text)} chars), truncating to 8000")
+                overview_text = overview_text[:8000]
         else:
-            overview_text = f"# {page_id.replace('-', ' ').title()} Overview\n\n{l2_content[:2000]}"
+            overview_text = f"# {page_id.replace('-', ' ').title()} Overview\n\n{clean_l2[:2000]}"
 
         page = WikiPage(
             meta=WikiPageMeta(
@@ -89,7 +111,8 @@ Generate the wiki page in Markdown format:"""
     async def _llm_generate_l1(self, category: str, page_id: str, l2_content: str) -> str:
         """Use LLM to generate L1 overview from L2 content."""
         prompt = (
-            f"Based on the following L2 wiki page content, generate a structured L1 overview (~2000 tokens max).\n"
+            f"Based on the following L2 wiki page content, generate a structured L1 overview.\n"
+            f"STRICT LENGTH LIMIT: The overview must be approximately 2000 tokens (about 3000 Chinese characters or 4000 English characters). Do NOT exceed this limit.\n"
             f"Include: key findings list, entity overview, cross-reference summary.\n\n"
             f"L2 Content:\n{l2_content[:4000]}"
         )
@@ -104,10 +127,12 @@ Generate the wiki page in Markdown format:"""
 
     async def generate_l0(self, category: str, page_id: str, l1_content: str) -> WikiPage:
         """Generate L0 (abstract) wiki page from L1 content."""
+        # Strip any frontmatter from L1 content before passing to L0
+        clean_l1 = _strip_frontmatter(l1_content)
         if self.llm is not None:
-            abstract_text = await self._llm_generate_l0(category, page_id, l1_content)
+            abstract_text = await self._llm_generate_l0(category, page_id, clean_l1)
         else:
-            abstract_text = l1_content[:200]
+            abstract_text = clean_l1[:200]
 
         page = WikiPage(
             meta=WikiPageMeta(

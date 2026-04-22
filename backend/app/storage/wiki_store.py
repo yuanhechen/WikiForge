@@ -47,6 +47,18 @@ class WikiStore:
             return None
         return path.read_text(encoding="utf-8")
 
+    def read_page_fallback(self, category: str, page_id: str, levels: tuple[ContextLevel, ...] = (ContextLevel.DETAIL, ContextLevel.OVERVIEW, ContextLevel.ABSTRACT)) -> str | None:
+        """Try reading a page at each level in order, returning the first match.
+
+        Useful for pages like _overview that may only have an OVERVIEW file
+        but no DETAIL content.md.
+        """
+        for level in levels:
+            content = self.read_page(category, page_id, level)
+            if content is not None:
+                return content
+        return None
+
     def list_categories(self) -> list[str]:
         topics_dir = self._safe_path("topics")
         if not topics_dir.exists():

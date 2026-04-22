@@ -29,12 +29,22 @@ def get_wiki_store(settings: Settings = Depends(get_settings)) -> WikiStore:
 
 
 @lru_cache
-def _get_vector_store(persist_dir: str) -> VectorStore:
-    return VectorStore(persist_dir=persist_dir)
+def _get_vector_store(db_path: str, embedding_base_url: str, embedding_model: str, embedding_dim: int) -> VectorStore:
+    return VectorStore(
+        db_path=db_path,
+        embedding_base_url=embedding_base_url,
+        embedding_model=embedding_model,
+        embedding_dim=embedding_dim,
+    )
 
 
 def get_vector_store(settings: Settings = Depends(get_settings)) -> VectorStore:
-    return _get_vector_store(persist_dir=settings.chroma_path)
+    return _get_vector_store(
+        db_path=settings.search_db_path,
+        embedding_base_url=settings.embedding_base_url,
+        embedding_model=settings.embedding_model,
+        embedding_dim=settings.embedding_dim,
+    )
 
 
 def get_log_store(settings: Settings = Depends(get_settings)) -> LogStore:

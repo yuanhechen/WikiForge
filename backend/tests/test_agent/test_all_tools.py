@@ -25,6 +25,7 @@ def _mock_wiki_store(categories=None, pages=None, page_content=None):
     store.list_categories.return_value = categories or []
     store.list_pages.return_value = pages or []
     store.read_page.return_value = page_content
+    store.read_page_fallback.return_value = page_content
     store.write_page.return_value = "/fake/path"
     return store
 
@@ -402,7 +403,12 @@ class TestWikiExpandTool:
             page_content="Main with [[Linked Page]] link.",
         )
         # Second read for the linked page
-        store.read_page = MagicMock(side_effect=lambda c, p, l: "Linked page content" if p == "linked-page" else "Main with [[Linked Page]] link.")
+        def _fallback(category, page_id, levels=None):
+            if page_id == "linked-page":
+                return "Linked page content"
+            return "Main with [[Linked Page]] link."
+
+        store.read_page_fallback = MagicMock(side_effect=_fallback)
         tool = WikiExpandTool(store, _mock_llm())
         result = await tool.call({"page_id": "pid", "category": "cat", "max_depth": 2})
         assert result.is_error is False

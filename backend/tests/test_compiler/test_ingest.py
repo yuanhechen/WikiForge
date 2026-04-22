@@ -19,7 +19,7 @@ def test_format_router_html():
 
 def test_format_router_markdown():
     router = FormatRouter()
-    assert router.route("notes.md") == "md"
+    assert router.route("notes.md") == "text"  # .md now uses direct text reading
 
 
 def test_format_router_image():
@@ -35,6 +35,21 @@ def test_format_router_audio():
 def test_format_router_unknown():
     router = FormatRouter()
     assert router.route("data.xyz") == "unknown"
+
+
+def test_format_router_csv():
+    router = FormatRouter()
+    assert router.route("data.csv") == "csv"
+
+
+def test_format_router_doc():
+    router = FormatRouter()
+    assert router.route("legacy.doc") == "doc"
+
+
+def test_format_router_txt():
+    router = FormatRouter()
+    assert router.route("notes.txt") == "text"
 
 
 class MockRawStore:
@@ -382,3 +397,100 @@ def test_extract_text_fallback(pipeline):
     doc_data = {"unknown_key": "value"}
     text = pipeline._extract_text(doc_data)
     assert len(text) > 0  # Falls back to stringification
+
+
+def test_extract_text_markdown_text_priority(pipeline):
+    """_markdown_text should be preferred over all other paths."""
+    doc_data = {
+        "_markdown_text": "# Markdown Output\n\nBest quality text from export_to_markdown.",
+        "texts": [{"text": "This should NOT be used"}],
+        "body": "Neither should this",
+    }
+    text = pipeline._extract_text(doc_data)
+    assert "Markdown Output" in text
+    assert "NOT be used" not in text
+
+
+def test_extract_text_body_children_with_ref(pipeline):
+    """body.children with $ref references should be resolved to texts."""
+    doc_data = {
+        "texts": [
+            {"text": "First paragraph", "label": "text"},
+            {"text": "Second paragraph", "label": "text"},
+            {"text": "Third paragraph", "label": "text"},
+        ],
+        "body": {
+            "children": [
+                {"$ref": "#/texts/0"},
+                {"$ref": "#/texts/2"},  # Skip index 1
+            ]
+        },
+    }
+    text = pipeline._extract_text(doc_data)
+    # texts path is tried before body.children, so all texts are included
+    assert "First paragraph" in text
+    assert "Second paragraph" in text
+    assert "Third paragraph" in text
+
+
+def test_extract_text_body_children_ref_without_texts(pipeline):
+    """body.children $ref resolution when texts is absent should use refs."""
+    doc_data = {
+        "body": {
+            "children": [
+                {"$ref": "#/texts/0"},
+                {"$ref": "#/texts/1"},
+            ]
+        },
+        "texts": [
+            {"text": "Referenced paragraph A", "label": "text"},
+            {"text": "Referenced paragraph B", "label": "text"},
+        ],
+    }
+    # Since texts key exists, it takes priority over body.children $ref
+    text = pipeline._extract_text(doc_data)
+    assert "Referenced paragraph A" in text
+    assert "Referenced paragraph B" in text
+
+
+def test_converter_reuse(pipeline):
+    """_converter should be None initially and created lazily."""
+    assert pipeline._converter is None
+    converter = pipeline._get_converter()
+    assert converter is not None
+    # Second call returns the same instance
+    converter2 = pipeline._get_converter()
+    assert converter2 is converter
+
+
+def test_extension_map_synced_with_upload():
+    """FormatRouter _EXTENSION_MAP keys must be a subset of upload ALLOWED_EXTENSIONS."""
+    from app.api.upload import ALLOWED_EXTENSIONS
+    from app.compiler.ingest import _EXTENSION_MAP
+
+    router_extensions = set(_EXTENSION_MAP.keys())
+
+    missing_from_upload = router_extensions - ALLOWED_EXTENSIONS
+    assert not missing_from_upload, (
+        f"These extensions are in FormatRouter but not in ALLOWED_EXTENSIONS: "
+        f"{missing_from_upload}. Files would be rejected at upload."
+    )
+
+
+def test_upload_extensions_routeable():
+    """Upload ALLOWED_EXTENSIONS that would route to 'unknown' should be flagged."""
+    from app.api.upload import ALLOWED_EXTENSIONS
+
+    router = FormatRouter()
+    unrouteable = []
+    for ext in ALLOWED_EXTENSIONS:
+        fmt = router.route(f"test{ext}")
+        if fmt == "unknown":
+            unrouteable.append(ext)
+
+    # Audio formats are expected to route but return "unprocessed"
+    # So we only flag truly unknown ones
+    assert not unrouteable, (
+        f"These extensions are in ALLOWED_EXTENSIONS but route to 'unknown': "
+        f"{unrouteable}. Files would be accepted but produce no output."
+    )

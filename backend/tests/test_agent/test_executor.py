@@ -72,6 +72,40 @@ async def test_tool_call_id_mapping():
     assert results[0].content == "hi"
 
 
+class RestrictedTool(Tool):
+    """A tool that denies all permission checks."""
+    @property
+    def name(self): return "restricted"
+    @property
+    def description(self): return "Restricted tool"
+    async def call(self, arguments): return ToolResult(tool_call_id="", content="should not reach here")
+    def check_permissions(self, args): return False
+
+
+@pytest.mark.asyncio
+async def test_permission_denied_tool():
+    """Permission-denied tools should produce a distinct error message from unknown tools."""
+    executor = ToolExecutor(tools=[RestrictedTool()])
+    calls = [ToolCall(id="c1", name="restricted", arguments={})]
+    results = await executor.execute_batch(calls)
+    assert len(results) == 1
+    assert results[0].is_error is True
+    assert "Permission denied" in results[0].content
+    assert "restricted" in results[0].content
+
+
+@pytest.mark.asyncio
+async def test_permission_denied_vs_unknown_tool():
+    """Permission-denied and unknown tool errors must be distinguishable."""
+    executor = ToolExecutor(tools=[RestrictedTool()])
+    perm_result = await executor.execute_batch([ToolCall(id="p1", name="restricted", arguments={})])
+    unknown_result = await executor.execute_batch([ToolCall(id="u1", name="nonexistent", arguments={})])
+    assert "Permission denied" in perm_result[0].content
+    assert "Unknown tool" in unknown_result[0].content
+    # Make sure the messages are not the same
+    assert perm_result[0].content != unknown_result[0].content
+
+
 @pytest.mark.asyncio
 async def test_get_tool_defs():
     executor = ToolExecutor(tools=[EchoTool(), WriteTool()])

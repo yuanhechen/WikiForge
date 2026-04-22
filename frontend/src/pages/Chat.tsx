@@ -2,16 +2,18 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSSE } from '../hooks/useSSE';
 import ChatMessage from '../components/ChatMessage';
+import type { SSEEvent } from '../hooks/useSSE';
 
 interface Message {
   role: 'user' | 'assistant';
   content: string;
+  events?: SSEEvent[];
 }
 
 const Chat: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const { data, loading, error, start, setData } = useSSE();
+  const { data, events, loading, error, start, setData, setEvents } = useSSE();
   const navigate = useNavigate();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -20,31 +22,31 @@ const Chat: React.FC = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // When SSE streaming completes, update the last assistant message
+  // When SSE streaming completes, finalize the last assistant message
   useEffect(() => {
     if (data && !loading) {
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last?.role === 'assistant') {
-          return [...prev.slice(0, -1), { role: 'assistant', content: data }];
+          return [...prev.slice(0, -1), { ...last, content: data, events: [...events] }];
         }
-        return [...prev, { role: 'assistant', content: data }];
+        return [...prev, { role: 'assistant', content: data, events: [...events] }];
       });
     }
   }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // During streaming, update assistant message incrementally
+  // During streaming, update assistant message with events and text
   useEffect(() => {
-    if (data && loading) {
+    if (loading || events.length > 0 || data) {
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last?.role === 'assistant') {
-          return [...prev.slice(0, -1), { role: 'assistant', content: data }];
+          return [...prev.slice(0, -1), { ...last, content: data, events: [...events] }];
         }
-        return [...prev, { role: 'assistant', content: data }];
+        return [...prev, { role: 'assistant', content: data, events: [...events] }];
       });
     }
-  }, [data, loading]);
+  }, [data, events, loading]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,6 +56,7 @@ const Chat: React.FC = () => {
     setMessages((prev) => [...prev, { role: 'user', content: userMsg }]);
     setInput('');
     setData('');
+    setEvents([]);
 
     await start('/chat/', { query: userMsg });
   };
@@ -67,7 +70,13 @@ const Chat: React.FC = () => {
       <h2>Chat</h2>
       <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {messages.map((msg, i) => (
-          <ChatMessage key={i} role={msg.role} content={msg.content} onWikiLinkClick={handleWikiLinkClick} />
+          <ChatMessage
+            key={i}
+            role={msg.role}
+            content={msg.content}
+            events={msg.events}
+            onWikiLinkClick={handleWikiLinkClick}
+          />
         ))}
         {loading && <div style={{ padding: '8px', color: '#666' }}>Thinking...</div>}
         {error && <div style={{ padding: '8px', color: 'red' }}>Error: {error}</div>}

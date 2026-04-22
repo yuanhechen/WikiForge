@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import traceback
 from pathlib import Path
 import uuid
 
@@ -9,19 +11,24 @@ from app.dependencies import get_raw_store, get_log_store, get_settings, create_
 from app.storage.raw_store import RawStore
 from app.storage.log_store import LogStore
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/upload", tags=["upload"])
 
 ALLOWED_EXTENSIONS = {
     ".pdf",
-    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff",
-    ".docx", ".pptx", ".xlsx",
+    ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp",
+    ".docx", ".dotx", ".docm", ".doc",
+    ".pptx", ".potx", ".ppsx",
+    ".xlsx", ".xlsm",
     ".html", ".htm",
-    ".md", ".markdown",
-    ".mp3", ".wav", ".m4a", ".flac",
+    ".md", ".txt", ".csv",
+    # Audio accepted but processing returns "unprocessed"
+    ".wav", ".mp3", ".m4a", ".flac",
 }
 
 
-async def _run_compile_pipeline(upload_id: str, settings: Settings, dag_store, compile_jobs: dict) -> None:
+async def _run_compile_pipeline(upload_id: str, settings: Settings, dag_store, app_state) -> None:
     """Background task: run the full compile pipeline after upload."""
     try:
         from app.storage.wiki_store import WikiStore
@@ -35,7 +42,12 @@ async def _run_compile_pipeline(upload_id: str, settings: Settings, dag_store, c
         raw_store = RawStore(base_path=settings.raw_store_path)
         docling_store = DoclingStore(base_path=settings.parsed_store_path)
         wiki_store = WikiStore(base_path=settings.wiki_store_path)
-        vector_store = VectorStore(persist_dir=settings.chroma_path)
+        vector_store = VectorStore(
+            db_path=settings.search_db_path,
+            embedding_base_url=settings.embedding_base_url,
+            embedding_model=settings.embedding_model,
+            embedding_dim=settings.embedding_dim,
+        )
         log_store = LogStore(path=settings.log_path)
         llm = create_llm_provider(settings)
         layer_builder = LayerBuilder(wiki_store=wiki_store, llm=llm)
@@ -56,7 +68,7 @@ async def _run_compile_pipeline(upload_id: str, settings: Settings, dag_store, c
         )
 
         result = await pipeline.compile(upload_id)
-        compile_jobs[upload_id] = {
+        app_state.compile_jobs[upload_id] = {
             "status": "completed",
             "result": {
                 "total_files": result.total_files,
@@ -65,11 +77,15 @@ async def _run_compile_pipeline(upload_id: str, settings: Settings, dag_store, c
                 "pages_created": result.pages_created,
             },
         }
+        logger.info(f"Compile completed for upload {upload_id}: {result.pages_created} pages created")
     except Exception as e:
-        compile_jobs[upload_id] = {"status": "failed", "error": str(e)}
-        # Log error but don't crash the background task
-        log_store = LogStore(path=settings.log_path)
-        log_store.append("compile_error", upload_id, f"Compile failed: {str(e)}")
+        app_state.compile_jobs[upload_id] = {"status": "failed", "error": str(e), "traceback": traceback.format_exc()}
+        logger.error(f"Compile failed for upload {upload_id}: {e}\n{traceback.format_exc()}")
+        try:
+            log_store = LogStore(path=settings.log_path)
+            log_store.append("compile_error", upload_id, f"Compile failed: {str(e)}")
+        except Exception:
+            pass
 
 
 @router.post("/")
@@ -110,10 +126,9 @@ async def upload_folder(
 
     # Trigger compile pipeline in background
     dag_store = getattr(request.app.state, "dag_store", None)
-    compile_jobs = getattr(request.app.state, "compile_jobs", {})
     if dag_store is not None:
-        compile_jobs[upload_id] = {"status": "pending"}
-        asyncio.create_task(_run_compile_pipeline(upload_id, settings, dag_store, compile_jobs))
+        request.app.state.compile_jobs[upload_id] = {"status": "pending"}
+        asyncio.create_task(_run_compile_pipeline(upload_id, settings, dag_store, request.app.state))
 
     return {"upload_id": upload_id, "files": saved, "status": "uploaded"}
 

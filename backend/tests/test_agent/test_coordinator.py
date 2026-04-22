@@ -145,14 +145,14 @@ async def test_plan_groups_by_format_type():
     ]
     groups = await coord.plan(files)
 
-    # Should have groups for pdf, pptx, xlsx, md
+    # Should have groups for pdf, pptx, xlsx, text (md routes to text)
     group_ids = {g.group_id for g in groups}
     format_types = {g.format_type for g in groups}
 
     assert "pdf" in format_types
     assert "pptx" in format_types
     assert "xlsx" in format_types
-    assert "md" in format_types
+    assert "text" in format_types
 
     # PDF group should have 2 files
     pdf_group = [g for g in groups if g.format_type == "pdf"][0]

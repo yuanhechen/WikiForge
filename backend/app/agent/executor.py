@@ -2,6 +2,8 @@ import asyncio
 from app.agent.tools.base import Tool, ToolDef
 from app.agent.llm_provider import ToolCall, ToolResult
 
+_PERMISSION_DENIED = object()  # sentinel for permission-denied case
+
 
 class ToolExecutor:
     def __init__(self, tools: list[Tool]):
@@ -21,10 +23,10 @@ class ToolExecutor:
         for tc in calls:
             tool = self._tools.get(tc.name)
             if not tool:
-                parallel_calls.append((tc, None))  # will produce error
+                parallel_calls.append((tc, None))  # will produce "Unknown tool" error
                 continue
             if not tool.check_permissions(tc.arguments):
-                parallel_calls.append((tc, None))  # permission denied
+                parallel_calls.append((tc, _PERMISSION_DENIED))  # permission denied
                 continue
             if tool.is_concurrency_safe(tc.arguments):
                 parallel_calls.append((tc, tool))
@@ -47,9 +49,11 @@ class ToolExecutor:
 
         return results
 
-    async def _execute_single(self, tc: ToolCall, tool: Tool | None) -> ToolResult:
+    async def _execute_single(self, tc: ToolCall, tool: Tool | None | object) -> ToolResult:
         if tool is None:
             return ToolResult(tool_call_id=tc.id, content=f"Unknown tool: {tc.name}", is_error=True)
+        if tool is _PERMISSION_DENIED:
+            return ToolResult(tool_call_id=tc.id, content=f"Permission denied for tool: {tc.name}", is_error=True)
         try:
             result = await tool.call(tc.arguments)
             result.tool_call_id = tc.id  # Map result back to the tool call

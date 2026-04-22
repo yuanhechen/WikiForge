@@ -1,3 +1,4 @@
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import AsyncGenerator, Any
@@ -48,6 +49,17 @@ class OpenAIProvider(LLMProvider):
         self.client = AsyncOpenAI(api_key=api_key, base_url=base_url)
         self.model = model
 
+    def _extra_body(self, kwargs: dict) -> dict | None:
+        """Build extra_body for models that need special params (e.g. qwen thinking mode)."""
+        # If chat_template_kwargs is already in kwargs, don't override
+        if "chat_template_kwargs" in kwargs:
+            extra = kwargs.pop("chat_template_kwargs")
+            return extra
+        # Auto-detect qwen thinking models and disable thinking
+        if "qwen" in self.model.lower():
+            return {"chat_template_kwargs": {"enable_thinking": False}}
+        return None
+
     def _convert_messages(self, messages: list[LLMMessage]) -> list[dict]:
         oai_messages = []
         for m in messages:
@@ -55,7 +67,7 @@ class OpenAIProvider(LLMProvider):
                 oai_messages.append({"role": "tool", "tool_call_id": m.tool_result.tool_call_id, "content": m.tool_result.content})
             elif m.tool_calls:
                 oai_messages.append({"role": "assistant", "content": m.content or "", "tool_calls": [
-                    {"id": tc.id, "type": "function", "function": {"name": tc.name, "arguments": str(tc.arguments)}}
+                    {"id": tc.id, "type": "function", "function": {"name": tc.name, "arguments": json.dumps(tc.arguments, ensure_ascii=False)}}
                     for tc in m.tool_calls
                 ]})
             else:
@@ -68,8 +80,9 @@ class OpenAIProvider(LLMProvider):
     async def stream(self, messages: list[LLMMessage], tools: list[ToolDef] | None = None, **kwargs) -> AsyncGenerator[str, None]:
         oai_messages = self._convert_messages(messages)
         oai_tools = self._convert_tools(tools) if tools else None
+        extra = self._extra_body(kwargs)
 
-        response = await self.client.chat.completions.create(model=self.model, messages=oai_messages, tools=oai_tools, stream=True, **kwargs)
+        response = await self.client.chat.completions.create(model=self.model, messages=oai_messages, tools=oai_tools, stream=True, extra_body=extra, **kwargs)
         async for chunk in response:
             if chunk.choices and chunk.choices[0].delta.content:
                 yield chunk.choices[0].delta.content
@@ -77,8 +90,9 @@ class OpenAIProvider(LLMProvider):
     async def complete(self, messages: list[LLMMessage], tools: list[ToolDef] | None = None, **kwargs) -> AgentResponse:
         oai_messages = self._convert_messages(messages)
         oai_tools = self._convert_tools(tools) if tools else None
+        extra = self._extra_body(kwargs)
         response = await self.client.chat.completions.create(
-            model=self.model, messages=oai_messages, tools=oai_tools, stream=False, **kwargs
+            model=self.model, messages=oai_messages, tools=oai_tools, stream=False, extra_body=extra, **kwargs
         )
         tool_calls = self._parse_tool_calls(response)
         content = response.choices[0].message.content or ""
@@ -91,7 +105,6 @@ class OpenAIProvider(LLMProvider):
         msg = raw_response.choices[0].message
         if not msg.tool_calls:
             return []
-        import json
         return [ToolCall(id=tc.id, name=tc.function.name, arguments=json.loads(tc.function.arguments)) for tc in msg.tool_calls]
 
 class AnthropicProvider(LLMProvider):
